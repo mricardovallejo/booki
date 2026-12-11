@@ -400,7 +400,7 @@ router.post('/', authMiddleware, (req, res) => {
   const user = users.find((u) => u.id === req.userId);
   const visible = agents.filter((a) => a.system || a.userId === req.userId);
   const agent =
-    (agentId ? visible.find((a) => a.id === Number(agentId)) : null) ||
+    (agentId !== undefined && agentId !== null ? visible.find((a) => a.id === Number(agentId)) : null) ||
     visible.find((a) => a.id === user.defaultAgentId) ||
     visible.find((a) => a.id === BOOKI_AGENT_ID);
 

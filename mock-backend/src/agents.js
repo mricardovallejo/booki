@@ -12,7 +12,8 @@
 
 const { SKILL_KEYS } = require('./skills');
 
-const BOOKI_AGENT_ID = 1;
+// Real agents start at 1, so BooKI's 0 never collides (same as the Spring backend).
+const BOOKI_AGENT_ID = 0;
 const MAX_AGENT_CHARS = 4000;
 
 const BOOKI_FIXED_SKILLS = ['explain'];

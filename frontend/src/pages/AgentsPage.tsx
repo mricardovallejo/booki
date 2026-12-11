@@ -48,7 +48,8 @@ export default function AgentsPage() {
   const { agents, loading, error: listError, create, duplicate, update, remove, makeDefault } = useAgents();
   const { skills, error: skillsError } = useSkills();
 
-  const selectedId = id ? Number(id) : null;
+  // BooKI's id is 0, so compare against null — never test the id for truthiness.
+  const selectedId = id !== undefined ? Number(id) : null;
   const selected = agents.find((a) => a.id === selectedId) ?? null;
 
   const [agent, setAgent] = useState<Agent | null>(null);
@@ -67,13 +68,13 @@ export default function AgentsPage() {
 
   // Land on the default agent when no id is in the URL.
   useEffect(() => {
-    if (tab !== 'agents' || selectedId || loading || agents.length === 0) return;
+    if (tab !== 'agents' || selectedId !== null || loading || agents.length === 0) return;
     const fallback = agents.find((a) => a.isDefault) ?? agents[0];
     navigate(ROUTES.agent(fallback.id), { replace: true });
   }, [tab, selectedId, loading, agents, navigate]);
 
   useEffect(() => {
-    if (!selectedId) return;
+    if (selectedId === null) return;
     let cancelled = false;
     getAgent(selectedId)
       .then((a) => {
@@ -204,8 +205,9 @@ export default function AgentsPage() {
                 <Select
                   value={selectedId ?? ''}
                   onChange={(e) => {
+                    if (e.target.value === '') return;
                     const next = Number(e.target.value);
-                    if (next && confirmLeave()) navigate(ROUTES.agent(next));
+                    if (confirmLeave()) navigate(ROUTES.agent(next));
                   }}
                 >
                   {agents.map((a) => (

@@ -72,7 +72,7 @@ export default function CreateSessionModal({ document, onClose }: Props) {
 
         <form onSubmit={onSubmit} className="mt-6 space-y-4">
           <Field label="Agent — who teaches this session">
-            <Select value={agentId ?? ''} onChange={(e) => setAgentId(e.target.value ? Number(e.target.value) : undefined)}>
+            <Select value={agentId ?? ''} onChange={(e) => setAgentId(e.target.value !== '' ? Number(e.target.value) : undefined)}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}

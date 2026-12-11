@@ -589,7 +589,7 @@ paths:
       summary: Pick the agent new sessions start with
       operationId: setDefaultAgent
       description: >
-        `agentId` null or BooKI's id resets to BooKI. Deleting the default
+        `agentId` null or BooKI's id (0) resets to BooKI. Deleting the default
         agent also falls back to BooKI.
       requestBody:
         required: true
@@ -615,7 +615,7 @@ paths:
       tags: [Agents]
       summary: Get one agent
       operationId: getAgent
-      description: For the system agent (BooKI), `content` is always null.
+      description: For the system agent (BooKI, id 0), `content` is always null.
       parameters:
         - $ref: "#/components/parameters/AgentId"
       responses:

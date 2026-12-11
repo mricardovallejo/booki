@@ -30,7 +30,7 @@ function findOwned(userId, id) {
 }
 
 function nextId() {
-  return agents.length ? Math.max(...agents.map((a) => a.id)) + 1 : 1;
+  return Math.max(0, ...agents.map((a) => a.id)) + 1;
 }
 
 function validateContent(content) {

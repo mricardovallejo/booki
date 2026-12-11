@@ -31,7 +31,7 @@ let agents = [bookiAgent()];
     .replace('(e.g. patient, funny, strict)', 'Direct and encouraging.')
     .replace('(e.g. a 12-year-old reading in a second language)', 'Studying for a certification exam, fairly new to the topic.');
   agents.push({
-    id: 2,
+    id: 1,
     userId: 1,
     name: 'Exam coach',
     system: false,

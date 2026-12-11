@@ -43,6 +43,14 @@ public class User {
     @JoinColumn(name = "default_reader_profile_id")
     private ReaderProfile defaultReaderProfile;
 
+    /**
+     * The agent new sessions start with (ADR-035). Null = BooKI, the system
+     * agent; deleting this agent sets it back to null (FK ON DELETE SET NULL).
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "default_agent_id")
+    private Agent defaultAgent;
+
     /** Which conversational capabilities (quiz/summary/explain/mnemonic) this account allows — account-wide, not per tutor profile. */
     @Convert(converter = CapabilitySetConverter.class)
     @Column(nullable = false, length = 120, name = "enabled_capabilities")

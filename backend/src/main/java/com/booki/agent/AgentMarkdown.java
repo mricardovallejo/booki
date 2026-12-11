@@ -5,8 +5,6 @@ import com.booki.domain.SkillKey;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Reads the frontmatter of an agent's Markdown:
@@ -26,12 +24,10 @@ public final class AgentMarkdown {
     /** Cap on an agent's text, so an agent can't bloat the prompt back to where the slots were. */
     public static final int MAX_CHARS = 4000;
 
-    private static final Pattern FRONTMATTER = Pattern.compile("\\A\\s*---\\s*\\R(.*?)\\R---", Pattern.DOTALL);
-
     private AgentMarkdown() {
     }
 
-    public record Frontmatter(Optional<String> name, List<SkillKey> fixedSkills) {
+    public record Meta(Optional<String> name, List<SkillKey> fixedSkills) {
 
         /** Sorted, comma-separated wire names — the {@code agents.fixed_skills} column. */
         public String fixedSkillsColumn() {
@@ -39,27 +35,10 @@ public final class AgentMarkdown {
         }
     }
 
-    public static Frontmatter parse(String content) {
-        Matcher m = FRONTMATTER.matcher(content == null ? "" : content);
-        if (!m.find()) {
-            return new Frontmatter(Optional.empty(), List.of());
-        }
-        String name = null;
-        List<SkillKey> skills = List.of();
-        for (String line : m.group(1).split("\\R")) {
-            int colon = line.indexOf(':');
-            if (colon < 0) {
-                continue;
-            }
-            String key = line.substring(0, colon).trim();
-            String value = line.substring(colon + 1).trim();
-            if (key.equals("name") && !value.isEmpty()) {
-                name = value;
-            } else if (key.equals("fixed-skills")) {
-                skills = parseSkills(value);
-            }
-        }
-        return new Frontmatter(Optional.ofNullable(name), skills);
+    public static Meta parse(String content) {
+        Frontmatter fm = Frontmatter.read(content);
+        String skills = fm.get("fixed-skills");
+        return new Meta(Optional.ofNullable(fm.get("name")), skills == null ? List.of() : parseSkills(skills));
     }
 
     /** {@code "[quiz, explain, nope]"} → [EXPLAIN, QUIZ]: deduplicated, enum (= stable) order. */

@@ -5,6 +5,7 @@ import com.booki.dto.AgentResponse;
 import com.booki.dto.AgentSummaryResponse;
 import com.booki.dto.AgentTemplateResponse;
 import com.booki.dto.SetDefaultAgentRequest;
+import com.booki.dto.SkillResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
@@ -141,5 +142,16 @@ class AgentIT extends IntegrationTestBase {
                 new HttpEntity<>(auth(user.token())), Void.class).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
         assertThat(list(user)).filteredOn(AgentSummaryResponse::isDefault)
                 .extracting(AgentSummaryResponse::name).containsExactly("BooKI");
+    }
+
+    @Test
+    void skillsAreListedWithoutTheirInstructions() {
+        AuthData user = register();
+        List<SkillResponse> skills = rest.exchange("/api/skills", HttpMethod.GET, new HttpEntity<>(auth(user.token())),
+                new ParameterizedTypeReference<List<SkillResponse>>() {
+                }).getBody();
+        assertThat(skills).extracting(SkillResponse::key).containsExactly("explain", "summary", "mnemonic", "quiz");
+        assertThat(skills).extracting(SkillResponse::command)
+                .containsExactly("/explicar", "/resumen", "/mnemotecnia", "/quiz");
     }
 }

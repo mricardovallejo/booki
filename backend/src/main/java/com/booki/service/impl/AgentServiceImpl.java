@@ -142,7 +142,7 @@ public class AgentServiceImpl implements AgentService {
 
     private static Agent newAgent(User user, String requestedName, String content) {
         AgentMarkdown.validate(content);
-        AgentMarkdown.Frontmatter meta = AgentMarkdown.parse(content);
+        AgentMarkdown.Meta meta = AgentMarkdown.parse(content);
         Agent agent = new Agent();
         agent.setUser(user);
         agent.setName(requestedName != null && !requestedName.isBlank()

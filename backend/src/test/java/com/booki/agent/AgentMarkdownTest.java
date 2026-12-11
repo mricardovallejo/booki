@@ -10,7 +10,7 @@ class AgentMarkdownTest {
 
     @Test
     void readsNameAndSortedKnownSkills() {
-        AgentMarkdown.Frontmatter meta = AgentMarkdown.parse("""
+        AgentMarkdown.Meta meta = AgentMarkdown.parse("""
                 ---
                 name: Exam coach
                 fixed-skills: [ Quiz , explain, unknown ]
@@ -23,7 +23,7 @@ class AgentMarkdownTest {
 
     @Test
     void noFrontmatterMeansNoNameAndNoSkills() {
-        AgentMarkdown.Frontmatter meta = AgentMarkdown.parse("Just a persona, no header.");
+        AgentMarkdown.Meta meta = AgentMarkdown.parse("Just a persona, no header.");
         assertThat(meta.name()).isEmpty();
         assertThat(meta.fixedSkills()).isEmpty();
     }

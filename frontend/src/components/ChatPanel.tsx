@@ -12,7 +12,8 @@ import { getVoiceCapabilities, type VoiceCapabilities } from '../api/voice';
 import VoiceButton from './VoiceButton';
 import AudioReplyToggle from './AudioReplyToggle';
 import SummaryModal from './SummaryModal';
-import type { CapabilityHint, SessionLanguage } from '../types';
+import { useSkills } from '../hooks/useSkills';
+import type { Skill, SkillKey, SessionLanguage } from '../types';
 
 // Un-opinionated markdown (react-markdown emits bare <strong>/<ul>/<h1>, no
 // Tailwind styling of its own) — these classes give it a look at home inside
@@ -32,12 +33,12 @@ const MARKDOWN_CLASSES =
   '[&_th]:border [&_th]:border-white/15 [&_th]:bg-white/5 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold ' +
   '[&_td]:border [&_td]:border-white/15 [&_td]:px-2 [&_td]:py-1 [&_td]:align-top';
 
-// Quick actions are shortcuts for conversational intentions, not a separate
-// system: each one posts a natural-language message (localized to the session
-// language) plus a capabilityHint on the SAME POST /messages endpoint, so the
-// transcript reads naturally and the backend runs that capability directly.
+// Quick actions and slash commands are two ways to ask for a skill: each one
+// posts a natural-language message (localized to the session language) plus a
+// `skill` on the SAME POST /messages endpoint, so the transcript reads
+// naturally and the agent runs that skill directly.
 interface QuickAction {
-  hint: CapabilityHint;
+  hint: SkillKey;
   label: Record<SessionLanguage, string>;
   text: Record<SessionLanguage, string>;
 }
@@ -80,6 +81,18 @@ const QUICK_ACTIONS: QuickAction[] = [
     }
   }
 ];
+
+/**
+ * `/resumen las causas` → { skill, rest: 'las causas' }. Matches the skill's own
+ * command or `/<key>` (e.g. `/summary`), case-insensitively. null = plain message.
+ */
+function parseCommand(input: string, skills: Skill[]): { skill: Skill; rest: string } | null {
+  const match = /^\/(\S+)\s*([\s\S]*)$/.exec(input.trim());
+  if (!match) return null;
+  const word = `/${match[1].toLowerCase()}`;
+  const skill = skills.find((s) => s.command.toLowerCase() === word || `/${s.key}` === word);
+  return skill ? { skill, rest: match[2].trim() } : null;
+}
 
 interface Props {
   sessionId: number;
@@ -168,9 +181,11 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   const rangeTooSmall = range != null && !pinned && range.end - range.start + 1 < 2;
   const canSend = rangeReady && !rangeTooSmall;
   const lang: SessionLanguage = session?.language ?? 'en';
-  const enabledCapabilities = session?.enabledCapabilities ?? ['quiz', 'summary', 'explain', 'mnemonic'];
-  const quickActions = QUICK_ACTIONS.filter((a) => enabledCapabilities.includes(a.hint));
-  const summaryEnabled = enabledCapabilities.includes('summary');
+  const sessionSkills: SkillKey[] = session?.skills ?? ['quiz', 'summary', 'explain', 'mnemonic'];
+  const quickActions = QUICK_ACTIONS.filter((a) => sessionSkills.includes(a.hint));
+  const summaryEnabled = sessionSkills.includes('summary');
+  const { skills: allSkills } = useSkills();
+  const commandSkills = allSkills.filter((sk) => sessionSkills.includes(sk.key));
   const [text, setText] = useState('');
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -255,11 +270,31 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, summary.generating]);
 
+  // Typing "/" opens the command list; it narrows as the reader keeps typing
+  // and closes once there's a space (the command is chosen).
+  const commandQuery = /^\/\S*$/.test(text) ? text.toLowerCase() : null;
+  const commandMatches =
+    commandQuery === null
+      ? []
+      : commandSkills.filter(
+          (sk) => sk.command.toLowerCase().startsWith(commandQuery) || `/${sk.key}`.startsWith(commandQuery)
+        );
+
   const onSend = async () => {
     if (!range) return;
     const value = text;
-    setText('');
     setVoiceError(null);
+    const command = parseCommand(value, commandSkills);
+    if (value.trim().startsWith('/') && !command) {
+      setVoiceError(`Unknown command. Try: ${commandSkills.map((sk) => sk.command).join(', ')}`);
+      return;
+    }
+    setText('');
+    if (command) {
+      const fallback = QUICK_ACTIONS.find((a) => a.hint === command.skill.key)?.text[lang] ?? command.skill.name;
+      await send(command.rest || fallback, range, 'TEXT', command.skill.key);
+      return;
+    }
     await send(value, range, 'TEXT');
   };
 
@@ -377,6 +412,22 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
             ))}
           </div>
         )}
+        {commandMatches.length > 0 && (
+          <ul className="mb-2 overflow-hidden rounded-xl border border-white/10 bg-booki-surface">
+            {commandMatches.map((sk) => (
+              <li key={sk.key}>
+                <button
+                  type="button"
+                  onClick={() => setText(`${sk.command} `)}
+                  className="flex w-full items-baseline gap-2 px-3 py-2 text-left text-xs transition hover:bg-white/5"
+                >
+                  <span className="font-semibold text-booki-accent">{sk.command}</span>
+                  <span className="truncate text-white/60">{sk.description}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex items-center gap-3 rounded-2xl bg-booki-card px-3 py-2">
           <VoiceButton
             supported={voiceSupported}
@@ -392,8 +443,16 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
             type="text"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onSend()}
-            placeholder="Write to BooKI…"
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              // Enter on a half-typed command with one match completes it instead of sending.
+              if (commandMatches.length === 1 && text.toLowerCase() !== commandMatches[0].command.toLowerCase()) {
+                setText(`${commandMatches[0].command} `);
+                return;
+              }
+              onSend();
+            }}
+            placeholder="Write to BooKI… (type / for skills)"
             disabled={busy || !canSend}
             className="flex-1 bg-transparent py-2 text-sm text-white placeholder-white/40 outline-none"
           />

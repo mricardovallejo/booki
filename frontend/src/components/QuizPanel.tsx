@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useQuiz } from '../hooks/useQuiz';
 import { useSession } from '../hooks/useSession';
 import { useActivityRange } from '../context/ActivityRangeContext';
-import { useAppProfile } from '../hooks/useAppProfile';
 import { useSessionReports } from '../hooks/useSessionReports';
 import { useAuth } from '../context/AuthContext';
-import { ROUTES } from '../config/routes';
 import Button from './ui/Button';
 import Card from './ui/Card';
 import { Field, TextArea, Input } from './ui/FormField';
@@ -16,15 +13,12 @@ interface Props {
   onActivity?: () => void;
 }
 
-const DIFFICULTY_LABEL: Record<string, string> = { easy: 'Easy', medium: 'Medium', hard: 'Advanced' };
-
 // Ceiling for a single round — mirrors GenerateQuizRequest's @Max on the backend.
 // The effective limit is usually lower: one question per page in the range.
 const QUESTION_HARD_MAX = 20;
 
 export default function QuizPanel({ sessionId, onActivity }: Props) {
   const { session } = useSession(sessionId);
-  const appProfile = useAppProfile();
   const {
     config,
     setConfig,
@@ -37,7 +31,7 @@ export default function QuizPanel({ sessionId, onActivity }: Props) {
     generate,
     submitAnswer,
     report
-  } = useQuiz(sessionId, session, onActivity);
+  } = useQuiz(sessionId, onActivity);
   const { sending, lastSent, error: reportError, send, download } = useSessionReports(sessionId);
   const { range, pinned } = useActivityRange();
   const { user } = useAuth();
@@ -73,30 +67,10 @@ export default function QuizPanel({ sessionId, onActivity }: Props) {
           <div>
             <h4 className="text-sm font-bold text-white">Quiz setup</h4>
             <p className="mt-1 text-xs text-booki-muted">
-              Pick how many questions — difficulty follows this session's level
-              {config.difficulty ? ` (${DIFFICULTY_LABEL[config.difficulty] ?? config.difficulty})` : ''}.
-              Change the level for the whole session from the session screen.
+              Pick how many questions — how demanding they are follows this session's agent
+              {session ? ` (${session.agentName})` : ''}.
             </p>
           </div>
-
-          {(() => {
-            const rubric = appProfile.slots.find((s) => s.key === config.difficulty)?.text;
-            if (!rubric) return null;
-            return (
-              <details className="rounded-lg bg-booki-bg/60 p-2.5 text-[11px] leading-relaxed text-white/60">
-                <summary className="cursor-pointer select-none font-medium text-white/70">
-                  What this level means
-                </summary>
-                <p className="mt-1.5">{rubric}</p>
-                <Link
-                  to={`${ROUTES.aiProfiles}?tab=app&key=${config.difficulty}`}
-                  className="mt-1 inline-block font-medium text-booki-accent hover:underline"
-                >
-                  Fine-tune this level →
-                </Link>
-              </details>
-            );
-          })()}
 
           {range && (
             <p className="text-xs text-white/50">
@@ -160,9 +134,9 @@ export default function QuizPanel({ sessionId, onActivity }: Props) {
               <p className="text-xs text-booki-muted">
                 {answeredCount}/{questions.length} answered · {correctCount} correct
               </p>
-              {activeConfig?.profileName && (
+              {activeConfig?.agentName && (
                 <p className="text-[11px] text-white/40">
-                  {activeConfig.profileName} · {activeConfig.difficulty} · pages {activeConfig.startPage}-{activeConfig.endPage}
+                  {activeConfig.agentName} · pages {activeConfig.startPage}-{activeConfig.endPage}
                 </p>
               )}
             </div>

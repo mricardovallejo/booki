@@ -7,10 +7,10 @@ import ProtectedRoute from './components/ProtectedRoute';
 import { ROUTES } from './config/routes';
 
 // Split the two heavy screens out of the initial bundle: SessionPage pulls in
-// react-pdf / pdf.js, and AiProfilesPage is a large editor — neither is needed
+// react-pdf / pdf.js, and AgentsPage is an editor — neither is needed
 // to render the login or library.
 const SessionPage = lazy(() => import('./pages/SessionPage'));
-const AiProfilesPage = lazy(() => import('./pages/AiProfilesPage'));
+const AgentsPage = lazy(() => import('./pages/AgentsPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
 const ResetPasswordPage = lazy(() => import('./pages/ResetPasswordPage'));
@@ -40,8 +40,8 @@ function App() {
         >
           <Route index element={<HomePage />} />
           <Route path="sessions/:sessionId" element={<SessionPage />} />
-          <Route path="ai-profiles" element={<AiProfilesPage />} />
-          <Route path="ai-profiles/:id" element={<AiProfilesPage />} />
+          <Route path="agents" element={<AgentsPage />} />
+          <Route path="agents/:id" element={<AgentsPage />} />
           <Route path="profile" element={<ProfilePage />} />
         </Route>
       </Routes>

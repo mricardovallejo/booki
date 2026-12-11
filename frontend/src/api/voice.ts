@@ -1,6 +1,6 @@
 import api from './client';
 import { ENDPOINTS } from '../config/endpoints';
-import type { CapabilityHint, Message } from '../types';
+import type { SkillKey, Message } from '../types';
 
 export interface VoiceCapabilities {
   /** Server-side speech-to-text is configured (cloud voice path available). */
@@ -25,12 +25,12 @@ export const sendVoiceTurn = (
   sessionId: number,
   audio: Blob,
   pageRange: { start: number; end: number },
-  capabilityHint?: CapabilityHint,
+  skill?: SkillKey,
   wantsAudioReply = true
 ) => {
   const form = new FormData();
   form.append('audio', audio, 'turn.webm');
-  if (capabilityHint) form.append('capabilityHint', capabilityHint);
+  if (skill) form.append('skill', skill);
   form.append('wantsAudioReply', String(wantsAudioReply));
   form.append('pageStart', String(pageRange.start));
   form.append('pageEnd', String(pageRange.end));

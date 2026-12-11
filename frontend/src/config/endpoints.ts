@@ -43,25 +43,16 @@ export const ENDPOINTS = {
     addDocument: (tagId: number, documentId: number) => `/collections/${tagId}/documents/${documentId}`,
     removeDocument: (tagId: number, documentId: number) => `/collections/${tagId}/documents/${documentId}`
   },
-  aiProfiles: {
-    list: '/ai-profiles',
-    byId: (id: number) => `/ai-profiles/${id}`,
-    duplicate: (id: number) => `/ai-profiles/${id}/duplicate`,
-    revert: (id: number) => `/ai-profiles/${id}/revert`,
-    restore: (id: number) => `/ai-profiles/${id}/restore`,
-    delete: (id: number) => `/ai-profiles/${id}`
+  agents: {
+    list: '/agents',
+    create: '/agents',
+    template: '/agents/template',
+    setDefault: '/agents/default',
+    byId: (id: number) => `/agents/${id}`,
+    duplicate: (id: number) => `/agents/${id}/duplicate`
   },
-  appProfile: {
-    list: '/app-profile',
-    update: '/app-profile',
-    revert: (key: string) => `/app-profile/${key}/revert`,
-    restore: '/app-profile/restore'
-  },
-  readerProfiles: {
-    list: '/reader-profiles',
-    create: '/reader-profiles',
-    byId: (id: number) => `/reader-profiles/${id}`,
-    delete: (id: number) => `/reader-profiles/${id}`
+  skills: {
+    list: '/skills'
   },
   sessions: {
     create: '/sessions',

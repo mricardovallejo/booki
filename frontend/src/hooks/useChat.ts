@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { listMessages, sendMessage } from '../api/sessions';
 import { sendVoiceTurn, type VoiceTurnResult } from '../api/voice';
 import { getErrorMessage } from '../lib/errors';
-import type { CapabilityHint, Message } from '../types';
+import type { SkillKey, Message } from '../types';
 
 export function useChat(sessionId: number, onActivity?: () => void) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -29,13 +29,13 @@ export function useChat(sessionId: number, onActivity?: () => void) {
       text: string,
       pageRange: { start: number; end: number },
       inputType: 'TEXT' | 'VOICE' = 'TEXT',
-      capabilityHint?: CapabilityHint
+      skill?: SkillKey
     ) => {
       if (!text.trim()) return;
       setSending(true);
       setError(null);
       try {
-        await sendMessage(sessionId, text.trim(), inputType, capabilityHint, pageRange);
+        await sendMessage(sessionId, text.trim(), inputType, skill, pageRange);
         await refresh();
         onActivity?.();
       } catch (err) {
@@ -54,13 +54,13 @@ export function useChat(sessionId: number, onActivity?: () => void) {
     async (
       audio: Blob,
       pageRange: { start: number; end: number },
-      capabilityHint?: CapabilityHint,
+      skill?: SkillKey,
       wantsAudioReply = true
     ): Promise<VoiceTurnResult | null> => {
       setSending(true);
       setError(null);
       try {
-        const result = await sendVoiceTurn(sessionId, audio, pageRange, capabilityHint, wantsAudioReply);
+        const result = await sendVoiceTurn(sessionId, audio, pageRange, skill, wantsAudioReply);
         await refresh();
         onActivity?.();
         return result;

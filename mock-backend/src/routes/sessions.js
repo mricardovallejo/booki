@@ -4,9 +4,7 @@ const {
   messages,
   documents,
   documentPages,
-  aiProfiles,
-  readerProfiles,
-  appProfileSlots,
+  agents,
   users,
   quizAttempts,
   sentReports,
@@ -14,139 +12,37 @@ const {
 } = require('../data');
 const { authMiddleware } = require('../middleware');
 const { buildPdf, coverColorFor, initialsFor } = require('../reports');
-const { CORE_PROMPT, CAPABILITIES } = require('../aiProfiles');
-const { assembledSlotText } = require('../appProfile');
+const { BOOKI_AGENT_ID, snapshotAgent } = require('../agents');
+const { SKILLS, SKILL_KEYS, skillByKey } = require('../skills');
 
 const router = express.Router();
 
 const SUPPORTED_LANGUAGES = ['en', 'es', 'fr'];
 const LANGUAGE_NAMES = { en: 'English', es: 'Spanish', fr: 'French' };
 
-// Friendlier labels for the per-function layers in the context view.
-const FUNCTION_LAYER_LABEL = {
-  fn_quiz_question: 'When you ask for a quiz question',
-  fn_answer_grading: 'When BooKI grades a quiz answer',
-  fn_summary: 'When you ask for a summary',
-  fn_explain: 'When you ask BooKI to explain a passage',
-  fn_mnemonic: 'When you ask for a memory aid'
-};
-
-function profileFor(session) {
-  return aiProfiles.find((p) => p.id === session.aiProfileId) || null;
+function skillView(skill) {
+  return { key: skill.key, name: skill.name, command: skill.command, kind: skill.kind, description: skill.description };
 }
 
-// Functions, routing, and difficulty are account-wide App Profile slots —
-// not part of any AI Profile.
-function appSlot(userId, key) {
-  return appProfileSlots.find((s) => s.userId === userId && s.key === key) || null;
-}
-
-// The reader context is not a slot and not tied to the AI Profile: the session
-// picks a reader profile, falling back to the user's default (the built-in one
-// or one they flagged default).
-function readerProfileFor(session) {
-  const visible = readerProfiles.filter((r) => r.userId === session.userId || r.userId === null);
-  return (
-    visible.find((r) => r.id === session.readerProfileId) ||
-    visible.find((r) => r.isDefault) ||
-    visible[0] ||
-    null
-  );
-}
-
-// The assembled reader-context text: the reader level line (if set) plus the
-// free-text context — the level is part of what the model reads, not just a
-// difficulty hint on the create-session screen.
-function readerContentFor(session) {
-  const r = readerProfileFor(session);
-  if (!r) return null;
-  const parts = [];
-  if (r.readerLevel) parts.push(`Reader level: ${r.readerLevel}.`);
-  if (r.context && r.context.trim()) parts.push(r.context.trim());
-  return parts.length ? parts.join('\n') : null;
-}
-
-// Account-wide — not tied to any AI Profile.
-function enabledCapabilitiesFor(session) {
-  const user = users.find((u) => u.id === session.userId);
-  return user && Array.isArray(user.enabledCapabilities) ? user.enabledCapabilities : [...CAPABILITIES];
-}
-
-// Every part of the instructions BooKI reads before answering — not just the
-// editable ones. `group` lets the client fold the heavy parts away.
+// What the agent works with in this session: its frozen snapshot, the skills
+// that ride in the system prompt, and the ones it can load on demand.
 function buildContext(session) {
   const lang = SUPPORTED_LANGUAGES.includes(session.language) ? session.language : 'en';
-  const difficulty = ['easy', 'medium', 'hard'].includes(session.difficulty) ? session.difficulty : 'medium';
-  const profile = profileFor(session);
   const doc = documents.find((d) => d.id === session.documentId);
-  const source = profile ? `AI profile "${profile.name}"` : 'AI profile';
-  const reader = readerProfileFor(session);
-  const enabled = enabledCapabilitiesFor(session);
-
-  const appSource = 'App Profile';
-  const layers = [
-    { key: 'core', group: 'core', label: 'BooKI core', editable: false, source: 'App', content: CORE_PROMPT },
-    { key: 'persona', group: 'persona', label: 'Master persona', editable: true, source, content: profile ? profile.persona : null },
-    {
-      key: 'reader_context',
-      group: 'reader',
-      label: 'Reader profile',
-      editable: true,
-      source: reader ? `Reader profile "${reader.name}"` : 'Reader profile',
-      content: readerContentFor(session)
-    }
-  ];
-
-  for (const key of Object.keys(FUNCTION_LAYER_LABEL)) {
-    const s = appSlot(session.userId, key);
-    layers.push({
-      key,
-      group: 'functions',
-      label: FUNCTION_LAYER_LABEL[key],
-      editable: true,
-      source: appSource,
-      content: s ? assembledSlotText(s) : null
-    });
-  }
-
-  const routingSlot = appSlot(session.userId, 'capability_routing');
-  layers.push({
-    key: 'capability_routing',
-    group: 'routing',
-    label: 'When BooKI acts on its own in chat',
-    editable: true,
-    source: appSource,
-    content:
-      (routingSlot ? assembledSlotText(routingSlot) + '\n\n' : '') +
-      `Enabled here: ${enabled.length ? enabled.join(', ') : 'none'}.`
-  });
-
-  layers.push({
-    key: 'session',
-    group: 'session',
-    label: 'This session',
-    editable: false,
-    source: 'Session',
-    content:
-      `Document: ${doc ? doc.title : 'Unknown'}\n` +
-      `Reading started on page ${session.startPage} · furthest page reached ${session.endPage} · current page ${session.currentPage}\n` +
-      'Only a bounded window of relevant extracted pages is included in each answer.'
-  });
-
+  const fixed = session.agent.fixedSkills;
   return {
-    aiProfileId: profile ? profile.id : null,
-    aiProfileName: profile ? profile.name : null,
-    readerProfileId: reader ? reader.id : null,
-    readerProfileName: reader ? reader.name : null,
+    agentId: session.agent.id,
+    agentName: session.agent.name,
+    agentSystem: session.agent.system,
+    agentSnapshotAt: session.agent.snapshotAt,
     language: lang,
-    difficulty,
-    enabledCapabilities: enabled,
-    layers
+    documentTitle: doc ? doc.title : null,
+    fixedSkills: SKILLS.filter((sk) => fixed.includes(sk.key)).map(skillView),
+    onDemandSkills: SKILLS.filter((sk) => !fixed.includes(sk.key)).map(skillView)
   };
 }
 
 function toSessionResponse(session) {
-  const reader = readerProfileFor(session);
   const doc = documents.find((d) => d.id === session.documentId);
   return {
     id: session.id,
@@ -155,10 +51,9 @@ function toSessionResponse(session) {
     startPage: session.startPage,
     endPage: session.endPage,
     currentPage: session.currentPage,
-    difficulty: session.difficulty,
-    aiProfileId: session.aiProfileId ?? null,
-    readerProfileId: reader ? reader.id : null,
-    enabledCapabilities: enabledCapabilitiesFor(session),
+    agentId: session.agent.id,
+    agentName: session.agent.name,
+    skills: [...SKILL_KEYS],
     language: session.language || 'en',
     // The provider is a backend/deployment concern, not a per-session user choice.
     aiProvider: 'claude',
@@ -244,13 +139,7 @@ function includesAny(lower, list) {
   return list.some((kw) => lower.includes(kw));
 }
 
-const USER_NOTE_PREFIX = {
-  en: (note) => ` (Keeping in mind what you told BooKI about yourself: "${note}")`,
-  es: (note) => ` (Recordando lo que le contaste a BooKI sobre ti: "${note}")`,
-  fr: (note) => ` (En tenant compte de ce que tu as dit à BooKI à ton sujet : "${note}")`
-};
-
-function mockReply(session, userMessage, isFirstExchange) {
+function mockReply(session, userMessage, skill) {
   const lang = SUPPORTED_LANGUAGES.includes(session.language) ? session.language : 'en';
   const lower = userMessage.toLowerCase();
   const kw = KEYWORDS[lang];
@@ -260,8 +149,7 @@ function mockReply(session, userMessage, isFirstExchange) {
     (p) => p.documentId === session.documentId && p.pageNumber >= session.startPage && p.pageNumber <= session.endPage
   );
   const contextText = pages.map((p) => p.extractedText).join(' ').toLowerCase();
-  const profile = profileFor(session);
-  const tone = profile ? profile.name : 'assistant';
+  const tone = session.agent.name;
 
   let reply;
   if (includesAny(lower, kw.greeting)) {
@@ -283,11 +171,8 @@ function mockReply(session, userMessage, isFirstExchange) {
     reply = t.idle(tone, session.startPage, session.endPage);
   }
 
-  if (isFirstExchange) {
-    const readerContext = readerContentFor(session);
-    if (readerContext) {
-      reply += (USER_NOTE_PREFIX[lang] || USER_NOTE_PREFIX.en)(readerContext);
-    }
+  if (skill) {
+    reply = `[skill: ${skill.name}] ${reply}`;
   }
 
   return reply;
@@ -354,9 +239,7 @@ function buildSummaryContent(session, lengthPages, customPrompt, startPage, endP
   const lang = SUPPORTED_LANGUAGES.includes(session.language) ? session.language : 'en';
   const settings = summaryLengthSettings(lengthPages);
   const labels = SUMMARY_LABELS[lang];
-  const profile = profileFor(session);
-  const readerContext = readerContentFor(session);
-  const tone = profile ? profile.name : 'assistant';
+  const tone = session.agent.name;
 
   const pages = pagesInRange(session, startPage, endPage);
   const bookPart = pages
@@ -378,35 +261,20 @@ function buildSummaryContent(session, lengthPages, customPrompt, startPage, endP
   if (customPrompt && customPrompt.trim()) {
     intro += (CUSTOM_PROMPT_NOTE[lang] || CUSTOM_PROMPT_NOTE.en)(customPrompt.trim());
   }
-  if (readerContext) {
-    intro += (USER_NOTE_PREFIX[lang] || USER_NOTE_PREFIX.en)(readerContext);
-  }
 
   return { intro, bookPart, discussionPart: discussionPart || labels.noDiscussion, labels, pages: settings.pages };
 }
 
-const QUIZ_DIFFICULTIES = ['easy', 'medium', 'hard'];
-const DIFFICULTY_SETTINGS = {
-  easy: { threshold: 0.15, denomCap: 4 },
-  medium: { threshold: 0.25, denomCap: 6 },
-  hard: { threshold: 0.4, denomCap: 8 }
-};
+const GRADING = { threshold: 0.25, denomCap: 6 };
 
 function generateQuiz(session, config) {
   const lang = SUPPORTED_LANGUAGES.includes(session.language) ? session.language : 'en';
   const template = QUIZ_TEMPLATES[lang] || QUIZ_TEMPLATES.en;
   const questionCount = Math.min(10, Math.max(1, Number(config.questionCount) || 3));
-  const readerContext = readerContentFor(session);
 
   return pagesInRange(session, config.startPage, config.endPage)
     .slice(0, questionCount)
-    .map((p, idx) => {
-      let question = template(p.pageNumber);
-      if (idx === 0 && readerContext) {
-        question += (USER_NOTE_PREFIX[lang] || USER_NOTE_PREFIX.en)(readerContext);
-      }
-      return { id: p.pageNumber, pageNumber: p.pageNumber, question };
-    });
+    .map((p) => ({ id: p.pageNumber, pageNumber: p.pageNumber, question: template(p.pageNumber) }));
 }
 
 // The mock only word-matches, so it can't quote the missing point back like the
@@ -426,9 +294,10 @@ const FEEDBACK = {
   }
 };
 
-function gradeAnswer(session, pageNumber, answer, difficulty, isFirstAttempt) {
+// The agent's own instructions set how demanding it is; the mock grader uses one fixed bar.
+function gradeAnswer(session, pageNumber, answer) {
   const lang = SUPPORTED_LANGUAGES.includes(session.language) ? session.language : 'en';
-  const settings = DIFFICULTY_SETTINGS[difficulty] || DIFFICULTY_SETTINGS.medium;
+  const settings = GRADING;
   const page = documentPages.find((p) => p.documentId === session.documentId && p.pageNumber === Number(pageNumber));
   if (!page) {
     return { correct: false, score: 0, feedback: 'Page not found in this session.' };
@@ -451,13 +320,7 @@ function gradeAnswer(session, pageNumber, answer, difficulty, isFirstAttempt) {
   const score = Math.min(1, matches.size / denom);
   const correct = score >= settings.threshold && (answer || '').trim().length > 0;
 
-  let feedback = correct ? FEEDBACK[lang].correct : FEEDBACK[lang].incorrect;
-  if (isFirstAttempt) {
-    const readerContext = readerContentFor(session);
-    if (readerContext) {
-      feedback += (USER_NOTE_PREFIX[lang] || USER_NOTE_PREFIX.en)(readerContext);
-    }
-  }
+  const feedback = correct ? FEEDBACK[lang].correct : FEEDBACK[lang].incorrect;
 
   return {
     correct,
@@ -529,24 +392,17 @@ function computeNotifications(session) {
 }
 
 router.post('/', authMiddleware, (req, res) => {
-  const { documentId, title, startPage, endPage, difficulty, aiProfileId, readerProfileId, language } = req.body;
+  const { documentId, title, startPage, endPage, agentId, language } = req.body;
   const doc = documents.find((d) => d.id === documentId && d.userId === req.userId);
   if (!doc) return res.status(404).json({ error: 'Document not found' });
 
-  const mine = aiProfiles.filter((p) => p.userId === req.userId);
-  const resolvedProfile =
-    (aiProfileId ? mine.find((p) => p.id === Number(aiProfileId)) : null) ||
-    // No profile chosen → the user's pre-designated default profile.
-    mine.find((p) => p.isDefault) ||
-    mine[0] ||
-    null;
-
-  const visibleReaders = readerProfiles.filter((r) => r.userId === req.userId || r.userId === null);
-  const resolvedReader =
-    (readerProfileId ? visibleReaders.find((r) => r.id === Number(readerProfileId)) : null) ||
-    visibleReaders.find((r) => r.isDefault) ||
-    visibleReaders[0] ||
-    null;
+  // Chosen agent → the user's default → BooKI.
+  const user = users.find((u) => u.id === req.userId);
+  const visible = agents.filter((a) => a.system || a.userId === req.userId);
+  const agent =
+    (agentId ? visible.find((a) => a.id === Number(agentId)) : null) ||
+    visible.find((a) => a.id === user.defaultAgentId) ||
+    visible.find((a) => a.id === BOOKI_AGENT_ID);
 
   const resolvedStartPage = Math.max(1, Math.min(Number(startPage) || 1, doc.pageCount));
   const resolvedEndPage = Math.max(
@@ -561,9 +417,7 @@ router.post('/', authMiddleware, (req, res) => {
     startPage: resolvedStartPage,
     endPage: resolvedEndPage,
     currentPage: resolvedStartPage,
-    difficulty: difficulty || 'medium',
-    aiProfileId: resolvedProfile ? resolvedProfile.id : null,
-    readerProfileId: resolvedReader ? resolvedReader.id : null,
+    agent: snapshotAgent(agent),
     language: SUPPORTED_LANGUAGES.includes(language) ? language : 'en',
     createdAt: nowIso()
   };
@@ -610,11 +464,11 @@ router.post('/:id/messages', authMiddleware, (req, res) => {
   const session = sessions.find((s) => s.id === Number(req.params.id) && s.userId === req.userId);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  const { message, inputType, capabilityHint } = req.body;
-  if (capabilityHint && !enabledCapabilitiesFor(session).includes(capabilityHint)) {
-    return res.status(400).json({ error: `The "${capabilityHint}" capability is turned off for this session's AI Profile.` });
+  const { message, inputType, skill: skillKey } = req.body;
+  const skill = skillKey ? skillByKey(skillKey) : null;
+  if (skillKey && !skill) {
+    return res.status(400).json({ error: `Unknown skill "${skillKey}".` });
   }
-  const isFirstExchange = messages.filter((m) => m.sessionId === session.id).length === 0;
   const userMessage = {
     id: messages.length ? Math.max(...messages.map((m) => m.id)) + 1 : 1,
     sessionId: session.id,
@@ -625,7 +479,7 @@ router.post('/:id/messages', authMiddleware, (req, res) => {
   };
   messages.push(userMessage);
 
-  const replyText = mockReply(session, message, isFirstExchange);
+  const replyText = mockReply(session, message, skill);
   const botMessage = {
     id: messages.length ? Math.max(...messages.map((m) => m.id)) + 1 : 1,
     sessionId: session.id,
@@ -643,7 +497,7 @@ router.post('/:id/quiz', authMiddleware, (req, res) => {
   const session = sessions.find((s) => s.id === Number(req.params.id) && s.userId === req.userId);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  const { difficulty, questionCount } = req.body || {};
+  const { questionCount } = req.body || {};
   const startPage = Number(req.body?.startPage) || session.startPage;
   const endPage = Number(req.body?.endPage) || session.endPage;
   if (startPage < session.startPage || endPage > session.endPage || startPage > endPage) {
@@ -651,9 +505,6 @@ router.post('/:id/quiz', authMiddleware, (req, res) => {
       error: `Quiz pages must be within the pages read so far (${session.startPage}-${session.endPage})`
     });
   }
-  const resolvedDifficulty = QUIZ_DIFFICULTIES.includes(difficulty) ? difficulty : session.difficulty || 'medium';
-  const resolvedProfileId = session.aiProfileId || null;
-  const profile = aiProfiles.find((p) => p.id === resolvedProfileId);
 
   const questions = generateQuiz(session, { questionCount, startPage, endPage });
   // Mock: not persisted anywhere, just enough so the frontend can thread an id
@@ -662,9 +513,7 @@ router.post('/:id/quiz', authMiddleware, (req, res) => {
   res.json({
     questions,
     config: {
-      aiProfileId: resolvedProfileId,
-      profileName: profile ? profile.name : null,
-      difficulty: resolvedDifficulty,
+      agentName: session.agent.name,
       questionCount: questions.length,
       startPage,
       endPage,
@@ -677,10 +526,8 @@ router.post('/:id/quiz/answer', authMiddleware, (req, res) => {
   const session = sessions.find((s) => s.id === Number(req.params.id) && s.userId === req.userId);
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
-  const { pageNumber, question, answer, difficulty } = req.body;
-  const resolvedDifficulty = QUIZ_DIFFICULTIES.includes(difficulty) ? difficulty : session.difficulty || 'medium';
-  const isFirstAttempt = quizAttempts.filter((a) => a.sessionId === session.id).length === 0;
-  const result = gradeAnswer(session, pageNumber, answer, resolvedDifficulty, isFirstAttempt);
+  const { pageNumber, question, answer } = req.body;
+  const result = gradeAnswer(session, pageNumber, answer);
 
   quizAttempts.push({
     id: quizAttempts.length ? Math.max(...quizAttempts.map((a) => a.id)) + 1 : 1,
@@ -688,8 +535,7 @@ router.post('/:id/quiz/answer', authMiddleware, (req, res) => {
     pageNumber: Number(pageNumber),
     question: question || '',
     answer,
-    difficulty: resolvedDifficulty,
-    aiProfileId: session.aiProfileId || null,
+    agentName: session.agent.name,
     correct: result.correct,
     score: result.score,
     feedback: result.feedback,
@@ -707,7 +553,6 @@ router.get('/:id/quiz/attempts', authMiddleware, (req, res) => {
     .filter((a) => a.sessionId === session.id)
     .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
     .map((a) => {
-      const profile = aiProfiles.find((p) => p.id === a.aiProfileId);
       return {
         id: a.id,
         pageNumber: a.pageNumber,
@@ -716,8 +561,7 @@ router.get('/:id/quiz/attempts', authMiddleware, (req, res) => {
         correct: a.correct,
         score: a.score,
         feedback: a.feedback,
-        difficulty: a.difficulty,
-        profileName: profile ? profile.name : null,
+        agentName: a.agentName,
         createdAt: a.createdAt
       };
     });
@@ -810,7 +654,6 @@ router.post('/:id/reports/progress', authMiddleware, async (req, res) => {
   }
 
   const doc = documents.find((d) => d.id === session.documentId);
-  const profile = profileFor(session);
   const progress = computeProgress(session);
 
   const sections = [
@@ -818,8 +661,8 @@ router.post('/:id/reports/progress', authMiddleware, async (req, res) => {
       heading: 'Session',
       lines: [
         `Document: ${doc ? doc.title : 'Unknown'}`,
-        `Pages: ${session.startPage}-${session.endPage} · Difficulty: ${session.difficulty} · Language: ${LANGUAGE_NAMES[session.language] || session.language}`,
-        `AI profile: ${profile ? profile.name : 'None selected'}`
+        `Pages: ${session.startPage}-${session.endPage} · Language: ${LANGUAGE_NAMES[session.language] || session.language}`,
+        `Agent: ${session.agent.name}`
       ]
     },
     {
@@ -869,7 +712,7 @@ router.post('/:id/reports/quiz', authMiddleware, async (req, res) => {
       lines: [`${attempts.length} answered · ${correctCount} correct · ${avgScore}% average score`]
     },
     ...attempts.map((a, idx) => ({
-      heading: `Question ${idx + 1} — Page ${a.pageNumber} (${a.difficulty})`,
+      heading: `Question ${idx + 1} — Page ${a.pageNumber}`,
       lines: [
         `Q: ${a.question}`,
         `Answer: ${a.answer}`,
@@ -889,9 +732,6 @@ router.post('/:id/reports/quiz', authMiddleware, async (req, res) => {
 router.post('/:id/summary', authMiddleware, async (req, res) => {
   const session = sessions.find((s) => s.id === Number(req.params.id) && s.userId === req.userId);
   if (!session) return res.status(404).json({ error: 'Session not found' });
-  if (!enabledCapabilitiesFor(session).includes('summary')) {
-    return res.status(400).json({ error: "The summary capability is turned off for this session's AI Profile." });
-  }
 
   const { lengthPages, prompt, includeCover, deliverAs, email } = req.body || {};
   const startPage = Number(req.body?.startPage) || session.startPage;

@@ -1,7 +1,6 @@
 const express = require('express');
 const { users } = require('../data');
 const { authMiddleware } = require('../middleware');
-const { CAPABILITIES } = require('../aiProfiles');
 
 const router = express.Router();
 
@@ -12,7 +11,6 @@ function toUserResponse(user) {
     email: user.email,
     name: user.name,
     createdAt: user.createdAt,
-    enabledCapabilities: user.enabledCapabilities ?? [...CAPABILITIES],
     defaultReportEmail,
     // No app-wide fallback in the mock — nothing to configure like the real
     // booki.email.default-report-recipient.
@@ -30,11 +28,8 @@ router.patch('/me', authMiddleware, (req, res) => {
   const user = users.find((u) => u.id === req.userId);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
-  const { name, enabledCapabilities, defaultReportEmail } = req.body;
+  const { name, defaultReportEmail } = req.body;
   if (typeof name === 'string' && name.trim()) user.name = name.trim();
-  if (Array.isArray(enabledCapabilities)) {
-    user.enabledCapabilities = CAPABILITIES.filter((c) => enabledCapabilities.includes(c));
-  }
   if (typeof defaultReportEmail === 'string') {
     user.defaultReportEmail = defaultReportEmail.trim() || null;
   }

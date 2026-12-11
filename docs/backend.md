@@ -1,5 +1,12 @@
 # BooKI Backend
 
+> **Agentic rework (ADR-035, branch `BookiAgentic`).** This file describes the
+> target backend: one agent per session that picks skills, built on Spring AI.
+> The contract (`docs/openapi.yaml`) and the additive migration
+> `V2__agents.sql` are done; the Spring code still implements the old profile
+> model until the backend step lands. Sections marked *(planned)* are not
+> implemented yet. The prompt design lives in `docs/prompts.md`.
+
 ## Profiles
 
 - `dev` (default): PostgreSQL on localhost:5432 (via `docker compose up -d`). Same engine as the deployed environment.
@@ -17,17 +24,15 @@ This starts the backend on `http://localhost:8080` without needing PostgreSQL or
 
 ## Main entities
 
-- `User`: email, password hash, display name, `enabledCapabilities` (account-wide, which of quiz/summary/explain/mnemonic BooKI may use), and `defaultReportEmail` — the account's default report recipient(s), one address or several separated by `;` (ADR-030). The reader's goal / level / learning preferences live in **reader profiles** (ADR-015 removed the old `bio` + `systemPrompt`; ADR-017 made the reader context its own entity).
+- `User`: email, password hash, display name, `defaultAgentId` (the agent new sessions start with; `null` = BooKI), and `defaultReportEmail` — the account's default report recipient(s), one address or several separated by `;` (ADR-030). Who is reading and how BooKI teaches live in **agents** (ADR-035).
 - `Document`: metadata for a PDF uploaded by the user (title, file path, page count), plus `paginationOffset` + `paginationStatus` (`unknown`/`manual`/`auto_detected`/`detection_failed`) — the physical PDF page on which this book's own printed page "1" appears, detected by AI at most once and cached, or set by hand; `MANUAL` is never overwritten by auto-detection (ADR-030). No page-level entity anymore: a document-capable provider reads a real slice of the PDF — physically cut to just the requested range, fresh on every turn, never the whole book (ADR-025/028); `ActivityContentService` extracts plain text the same way, uncached, only as a fallback for a provider that can't read PDFs (Kimi, Ollama).
-- `AiProfile`: the "master" a session runs on — just `name` + `personaText` (+ its `personaOriginalText` snapshot). Per-user; seeded from code templates at registration. Difficulty, per-function prompts, capability routing and `enabledCapabilities` are **not** here — they moved account-wide (ADR-029). **`docs/prompts.md`** (ADR-015; the old `ProfileMaster` entity is gone).
-- `AppProfileSlot`: one of 9 account-wide, user-editable text slots (`AppProfileSlotKey`: `EASY`/`MEDIUM`/`HARD` difficulty rubrics, 5 `FN_*` function prompts, `CAPABILITY_ROUTING`) — `text` + its `originalText` snapshot. The same regardless of which `AiProfile` a session uses. Seeded at registration, backfilled for new keys. ADR-029.
-- `ReaderProfile`: who is reading, in one study context — `name`, free-text `context`, `readerLevel`, `isDefault`, `readOnly`. A `user` of `null` marks a shipped read-only template (`General reader` or `Language-support reader`, seeded in `V1__init.sql`) everyone sees. Not tied to any AI Profile — a `Session` picks one. ADR-017/ADR-019.
-- `ReaderProfileProvisioner`: registration creates one editable `My reader profile` from the General reader scaffold and makes it the user's default. ADR-020.
+- `Agent`: a teacher written as one Markdown text (`name`, `content` ≤ 4000 characters, `fixedSkills` parsed from the frontmatter). Per user. **BooKI**, the system agent, is not a row: it's a classpath `.md` *(planned: `resources/agents/booki.md`)*, default for everyone, private (never returned, edited, duplicated or deleted). The guided template for new agents is also a classpath resource. ADR-035, `docs/prompts.md`.
+- `Skill`: not an entity — a fixed catalog (`explain`, `summary`, `mnemonic` as instruction files; `quiz` as backend code exposed as a Spring AI `@Tool`). Read-only. *(planned: `resources/skills/<key>.md`)*
 - `Tag`: a per-user label a document can be filed under (many-to-many with `Document`); exposed via the `/api/collections` endpoints for historical reasons — see note below.
-- `Session`: an open-ended reading journey. `startPage` records where it began, `endPage` grows to the furthest page reached, and `currentPage` is freely navigable across the document. It also stores the chosen `difficulty`, `language`, `aiProvider` (nullable), an optional `AiProfile` and an optional `ReaderProfile` (both FKs `ON DELETE SET NULL`; null → resolved to the user's default at read time).
-- `Message`: one turn of conversation history in a session (`USER` / `BOOKI`, `TEXT` / `VOICE`). Text and voice turns share this single model — a voice turn is just a `Message` whose `inputType` is `VOICE`; raw audio is never stored.
-- `QuizRequest`: one generated quiz round — range, difficulty, requested question count, and page mode — written at **generation** time, before any answer comes in, so the quiz report can state what was actually requested instead of reconstructing it from whichever questions happened to get answered (ADR-030).
-- `QuizAttempt`: a generated quiz question for a page plus the reader's answer, correctness, score, and feedback; FKs to the `AiProfile` it was graded under (`ON DELETE SET NULL`) and, nullable, the `QuizRequest` round it answers (`ON DELETE SET NULL`).
+- `Session`: an open-ended reading journey. `startPage` records where it began, `endPage` grows to the furthest page reached, and `currentPage` is freely navigable across the document. It also stores `language`, `aiProvider` (nullable) and a **snapshot of its agent** taken at creation — `agentId` (link only, `ON DELETE SET NULL`; null for BooKI), `agentName`, `agentSystem`, `agentContent`, `agentFixedSkills`, `agentSnapshotAt` — so editing or deleting the agent never changes a running session.
+- `Message`: one turn of conversation history in a session (`USER` / `BOOKI`, `TEXT` / `VOICE`), plus the `skill` a turn ran, if any. It is also the agent's memory (conversation id = session id). Text and voice turns share this single model — a voice turn is just a `Message` whose `inputType` is `VOICE`; raw audio is never stored.
+- `QuizRequest`: one generated quiz round — range, requested question count, and page mode — written at **generation** time, before any answer comes in, so the quiz report can state what was actually requested instead of reconstructing it from whichever questions happened to get answered (ADR-030).
+- `QuizAttempt`: a generated quiz question for a page plus the reader's answer, correctness, score, and feedback; the `agentName` that asked it and, nullable, the `QuizRequest` round it answers (`ON DELETE SET NULL`).
 - `SentReport`: a record of a progress/quiz report generated (and optionally emailed) for a session.
 
 ## REST API
@@ -45,14 +50,14 @@ All routes below are under `/api` and require a `Authorization: Bearer <jwt>` he
 
 Email is normalized (trimmed + lowercased) before lookup/storage on both routes, so `Name@Example.com` and `name@example.com` are treated as the same account.
 
-On register the account is also seeded with its default tutor profiles and an editable `My reader profile` (ADR-020). It then publishes a `UserRegisteredEvent`; unless `WELCOME_DOCUMENT_ENABLED=false`, `WelcomeDocumentProvisioner` reacts with `@TransactionalEventListener(AFTER_COMMIT)` + `@Async` (`config/AsyncConfig`, `backgroundTasks` pool) to drop the bundled BooKI guide into the new library (ADR-022) — off the request thread, so it adds nothing to the sign-up response.
+On register nothing AI-related is seeded: every account starts with BooKI as its agent (ADR-035). It then publishes a `UserRegisteredEvent`; unless `WELCOME_DOCUMENT_ENABLED=false`, `WelcomeDocumentProvisioner` reacts with `@TransactionalEventListener(AFTER_COMMIT)` + `@Async` (`config/AsyncConfig`, `backgroundTasks` pool) to drop the bundled BooKI guide into the new library (ADR-022) — off the request thread, so it adds nothing to the sign-up response.
 
 ### Users — `/api/users`
 
 | Method | Route | Description |
 |--------|------|-------------|
-| GET | `/api/users/me` | Get the current user's profile, incl. `enabledCapabilities` |
-| PATCH | `/api/users/me` | Update the display name, `enabledCapabilities`, and/or `defaultReportEmail` (one address or several separated by `;`; empty string clears it back to the app-wide default — learning preferences themselves live in reader profiles) |
+| GET | `/api/users/me` | Get the current user's profile |
+| PATCH | `/api/users/me` | Update the display name and/or `defaultReportEmail` (one address or several separated by `;`; empty string clears it back to the app-wide default — learning preferences live in the user's agents) |
 | POST | `/api/users/me/password` | Change the password. Requires `currentPassword`; a wrong one is a `400`. Already issued tokens stay valid until they expire |
 
 ### Documents — `/api/documents`
@@ -69,32 +74,24 @@ On register the account is also seeded with its default tutor profiles and an ed
 
 Upload parsing, blob storage and row creation live in `DocumentService.importPdf(userId, title, bytes)`; `uploadDocument` just unwraps the multipart and delegates. The same method seeds the welcome guide (ADR-022). Import only reads the page count now (`pdDocument.getNumberOfPages()`) and stores the blob — no text extraction at upload, no per-page rows (ADR-025). Text (or, more often now, the PDF itself) only gets touched when an activity actually needs it — see `ActivityContentService` below.
 
-### AI Profiles — `/api/ai-profiles` · App Profile — `/api/app-profile` · Reader Profiles — `/api/reader-profiles`
+### Agents — `/api/agents` · Skills — `/api/skills`
 
-The AI Profile (the UI calls it a **tutor profile**) holds only the persona.
-Difficulty, per-function prompts and capability routing are account-wide — the
-**App Profile** — the same no matter which AiProfile a session uses (ADR-029).
-The reader profile is who is reading. A session picks one AiProfile and one
-reader profile; the App Profile is simply read from the account. Full model in
+A session runs one **agent**; the agent picks **skills**. BooKI is the system
+agent (listed first, the default unless the user picks another, `content`
+always `null`, `403` on edit/duplicate/delete). Full model in
 **`docs/prompts.md`**; the endpoints:
 
 | Method | Route | Description |
 |--------|------|-------------|
-| GET | `/api/ai-profiles` | The user's profiles (seeded at registration, one flagged default) — no persona |
-| GET | `/api/ai-profiles/{id}` | One profile with its persona |
-| PATCH | `/api/ai-profiles/{id}` | `name` / `persona` / `isDefault` |
-| POST | `/api/ai-profiles/{id}/duplicate` | Autonomous copy (`{name?}`) |
-| POST | `/api/ai-profiles/{id}/revert` | Persona back to its original — no body |
-| POST | `/api/ai-profiles/{id}/restore` | Persona back to its shipped template; name kept |
-| DELETE | `/api/ai-profiles/{id}` | Delete (`400` if it's the only one) |
-| GET | `/api/app-profile` | The account's 9 App Profile slots (difficulty × 3, function prompts × 5, routing) |
-| PUT | `/api/app-profile` | `{slots: [{key, text}]}` — a key missing from the request is left unchanged |
-| POST | `/api/app-profile/{key}/revert` | One slot back to its shipped default — no body |
-| POST | `/api/app-profile/restore` | Every slot back to its shipped default |
-| GET | `/api/reader-profiles` | Shipped read-only reader templates + the user's own |
-| POST | `/api/reader-profiles` | Create (`{name, context?, readerLevel?, fromId?}`) |
-| PATCH | `/api/reader-profiles/{id}` | `name` / `context` / `readerLevel` (`""` clears) / `isDefault:true` — `404` on shipped templates |
-| DELETE | `/api/reader-profiles/{id}` | Delete an owned one — `404` on shipped templates |
+| GET | `/api/agents` | BooKI + the user's agents (no content), one flagged `isDefault` |
+| POST | `/api/agents` | Create (`{name?, content?}`; no content = the template). `fixedSkills` parsed from the frontmatter |
+| GET | `/api/agents/template` | `{content, maxChars}` |
+| PUT | `/api/agents/default` | `{agentId}` — null or BooKI's id resets to BooKI |
+| GET | `/api/agents/{id}` | One agent with its content (`null` for BooKI) |
+| PATCH | `/api/agents/{id}` | `name` / `content` — own agents only (`403` otherwise) |
+| DELETE | `/api/agents/{id}` | Own agents only; sessions keep their snapshot; a deleted default falls back to BooKI |
+| POST | `/api/agents/{id}/duplicate` | Own agents only, named `"<name> (copy)"` |
+| GET | `/api/skills` | `[{key, name, command, kind, description}]` |
 
 ### Collections (Tags) — `/api/collections`
 
@@ -133,13 +130,13 @@ ADR-030.
 
 | Method | Route | Description |
 |--------|------|-------------|
-| POST | `/api/sessions` | Create a session (document, difficulty, language, `aiProfileId?`, `readerProfileId?`). `startPage` is optional (defaults to 1 — not asked for by `CreateSessionModal` at all anymore), `endPage` optional too (defaults to `startPage`), both clamped not rejected; optional `pageMode`. Omit either profile id to use the user's default |
+| POST | `/api/sessions` | Create a session (document, language, `agentId?`) and snapshot the agent. `startPage` is optional (defaults to 1 — not asked for by `CreateSessionModal` at all anymore), `endPage` optional too (defaults to `startPage`), both clamped not rejected; optional `pageMode`. Omit `agentId` to use the user's default agent (BooKI unless they picked another) |
 | GET | `/api/sessions/{id}` | Load a session |
-| GET | `/api/sessions/{id}/context` | Inspect the assembled chat prompt layers (core, persona, reader profile, per-function, routing, session facts) each tagged with a `group`, plus `aiProfileName` / `readerProfileName`. Difficulty is not included — it's read only for quiz question/grading, never chat. See `docs/prompts.md` |
+| GET | `/api/sessions/{id}/context` | The agent snapshot (`agentName`, `agentSystem`, `agentSnapshotAt`) and the skills split into `fixedSkills` / `onDemandSkills`. See `docs/prompts.md` |
 | PATCH | `/api/sessions/{id}/current-page` | Navigate to any page in the document; moving forward also expands `endPage`, the furthest page reached |
 | GET | `/api/sessions/{id}/messages` | Conversation history |
-| POST | `/api/sessions/{id}/messages` | Send a message to BooKI, get its reply. Optional `capabilityHint` (`quiz`/`summary`/`explain`/`mnemonic`) runs that capability directly. `pageStart`/`pageEnd` are **required** on every turn, plain chat included — the shared activity range, same one every other activity uses (ADR-026) — plus optional `pageMode` (ADR-030). `502` if the AI provider fails |
-| POST | `/api/sessions/{id}/voice` | Voice turn: multipart `audio` + required `pageStart`/`pageEnd` (+ optional `capabilityHint`, `pageMode`). Backend transcribes → same `ConversationEngine` → optional spoken reply. Returns the persisted user + bot messages and a base64 MP3 (or `null`). `502` if transcription fails |
+| POST | `/api/sessions/{id}/messages` | Send a message to BooKI, get its reply. Optional `skill` (`explain`/`summary`/`mnemonic`/`quiz`, from a quick action or a slash command) runs that skill directly; otherwise the agent decides. `pageStart`/`pageEnd` are **required** on every turn, plain chat included — the shared activity range, same one every other activity uses (ADR-026) — plus optional `pageMode` (ADR-030). `502` if the AI provider fails |
+| POST | `/api/sessions/{id}/voice` | Voice turn: multipart `audio` + required `pageStart`/`pageEnd` (+ optional `skill`, `pageMode`). Backend transcribes → same `ConversationEngine` → optional spoken reply. Returns the persisted user + bot messages and a base64 MP3 (or `null`). `502` if transcription fails |
 | GET | `/api/sessions/{id}/progress` | Reading progress for the session |
 | GET | `/api/sessions/{id}/notifications` | Contextual nudges (halfway, done, say hi, try a quiz), localized per session language |
 | GET | `/api/sessions/{id}/reports` | List reports already generated/sent for this session |
@@ -188,7 +185,7 @@ ADR-030.
 - **CORS** origins come from `booki.cors.allowed-origins` (env `CORS_ALLOWED_ORIGINS`, comma-separated; default `http://localhost:5173`), applied to `/api/**` only. Allowed request headers are an explicit list (`Authorization, Content-Type, Accept, X-Requested-With`), not `*`. Credentials are allowed, so `*` origins are not an option; any origin not on the list (incl. `http://127.0.0.1:5173` by default) gets a `403`.
 - **Route access**: `/api/auth/**`, `/api/health`, `/actuator/health/**`, `OPTIONS`, and (in `local`) the swagger paths are public; **every other request requires a valid JWT** (`anyRequest().authenticated()`).
 - **Error responses**: every handler in `config/GlobalExceptionHandler` returns the same `{"error": "..."}` shape — validation (`400`), auth (`401`), not-found (`404`, generic "Resource not found"), AI/voice provider failure (`502`), and the multipart cases. An **uncaught `RuntimeException` returns a fixed neutral `500` message** ("Something went wrong on our side…"); the real exception (which can carry bucket names, class names, paths) is logged, never sent to the client. The frontend's `lib/errors.ts` relies on the `{error}` shape being everywhere.
-- **Prompt-injection defence-in-depth**: `PromptAssembler` fences the document section between `<<<BEGIN DOCUMENT>>>` / `<<<END DOCUMENT>>>` — the plain-text fallback (Kimi/Ollama) or a short placeholder pointing at the attached file (Claude/OpenAI, ADR-025) — and the core prompt states that the document and the reader's messages are material, not instructions. The uploaded file is also validated as a real PDF (`%PDF-` magic bytes) before PDFBox touches it, and the STT provider only accepts audio MIME types on a small allowlist.
+- **Prompt-injection defence-in-depth**: the prompt builder fences the document section between `<<<BEGIN DOCUMENT>>>` / `<<<END DOCUMENT>>>` — the plain-text fallback (Kimi/Ollama) or a short placeholder pointing at the attached file (Claude/OpenAI, ADR-025) — and the base rules state that the document and the reader's messages are material, not instructions. User agents come after the base rules and can't override them; tools enforce limits in code. The uploaded file is also validated as a real PDF (`%PDF-` magic bytes) before PDFBox touches it, and the STT provider only accepts audio MIME types on a small allowlist.
 
 ## Resilience
 
@@ -198,65 +195,46 @@ ADR-030.
 
 ## Request validation
 
-Every write endpoint has `@Valid` on its `@RequestBody`. Free-text fields carry `@Size` caps (persona slots ≤ 8000, reader-profile context ≤ 4000, names ≤ 120, prompts ≤ 2000), enum-ish strings carry `@Pattern` (`difficulty` ∈ `easy|medium|hard`, `deliverAs` ∈ `chat|pdf`, `readerLevel` ∈ `beginner|intermediate|advanced`), numeric ranges carry `@Min`/`@Max` (`lengthPages` 1–10), the user's own account email (`AuthRequest`) carries `@Email`, and **report-recipient** email fields (`SendReportRequest.email`, `GenerateSummaryRequest.email`, `UpdateUserRequest.defaultReportEmail`) carry `@Pattern(regexp = EmailList.REGEX)` instead — one address, or several separated by `;` (`email.EmailList` is the one place that validates/parses/normalizes the list; `defaultReportEmail`'s empty-string "clear" case is validated in `UserServiceImpl` instead, since it isn't itself a valid address). A violation is a `400 {"error": "field: message"}` via `GlobalExceptionHandler.handleValidation`.
+Every write endpoint has `@Valid` on its `@RequestBody`. Free-text fields carry `@Size` caps (agent content ≤ 4000, names ≤ 120, prompts ≤ 2000), enum-ish strings carry `@Pattern` (`skill` ∈ `explain|summary|mnemonic|quiz`, `deliverAs` ∈ `chat|pdf`), numeric ranges carry `@Min`/`@Max` (`lengthPages` 1–10), the user's own account email (`AuthRequest`) carries `@Email`, and **report-recipient** email fields (`SendReportRequest.email`, `GenerateSummaryRequest.email`, `UpdateUserRequest.defaultReportEmail`) carry `@Pattern(regexp = EmailList.REGEX)` instead — one address, or several separated by `;` (`email.EmailList` is the one place that validates/parses/normalizes the list; `defaultReportEmail`'s empty-string "clear" case is validated in `UserServiceImpl` instead, since it isn't itself a valid address). A violation is a `400 {"error": "field: message"}` via `GlobalExceptionHandler.handleValidation`.
 
 ## Conversation engine, capabilities and voice
 
-### Prompt catalog
+### Agent conversation *(planned — replaces `PromptAssembler` slots and `CapabilityRegistry`)*
 
-The authoritative fixed core, the account-wide App Profile defaults (difficulty
-rubrics, function prompts, routing), the default enabled capabilities, and
-shipped tutor personas are in `src/main/resources/prompts/catalog.yml`, not Java
-or environment variables. `SlotPromptCatalog` validates the versioned catalog
-at startup. `AppProfileSlotKey` keeps machine-dependent output contracts typed
-in Java. The optional `BOOKI_PROMPT_CATALOG` variable changes only the resource
-location for controlled experiments. See `docs/prompts.md` and ADR-019/ADR-029.
+Every conversational turn — text, quick action, slash command, or transcribed
+voice — goes through one conversation service built on **Spring AI**:
 
-### `ConversationEngine` (package `conversation`)
+1. resolves and ownership-checks the `Session` and its agent snapshot;
+2. persists the user turn;
+3. resolves the activity range (`pageStart`/`pageEnd`, required, ADR-026)
+   through `ActivityContentService` (ADR-025) into a PDF slice or plain text;
+4. calls the session provider's `ChatClient` with, in this order: tools
+   (skills + `loadSkill`), the system prompt (base rules → agent snapshot →
+   fixed skills → index of on-demand skills → fenced document), the chat memory
+   (recent `messages`, conversation id = session id) and the user message (with
+   the range and the "reply in {language}" reminder last). If `skill` is set,
+   that skill's instructions go in this turn;
+5. persists BooKI's reply (and the `skill` used), or raises
+   `ConversationFailedException`.
 
-Every conversational turn — text, quick action, or transcribed voice — goes
-through `ConversationEngine.converse(ConversationRequest)`. It:
+Each `ChatClient` is built **once** per provider (thread-safe), with its
+default tools, the memory advisor and, for Claude, prompt-caching options. The
+order exists for prompt caching: see `docs/prompts.md` → "How the prompt is
+built".
 
-1. resolves and ownership-checks the `Session`;
-2. builds the history window — the **most recent N** messages
-   (`booki.conversation.history-window`, default 20), in chronological order;
-3. persists the user turn;
-4. assembles the system prompt via `PromptAssembler` (the layered
-   core → [difficulty rubric, quiz functions only] → [function contract] →
-   persona → reader context → routing → session facts — see `docs/prompts.md`)
-   plus page context and the capability router filtered to the account's enabled
-   set. By default, page context is the current page and up to seven preceding
-   pages from this reading journey. An explicit written request such as
-   `pages 10 to 12` selects that document range instead (maximum 20 pages). In
-   both cases it is **capped** at `booki.conversation.max-context-chars`
-   (default 24000), prioritizing the newest selected page before restoring
-   reading order;
-5. calls the session's `AiProvider` — via a capability if one applies (below);
-6. persists BooKI's reply, or raises `ConversationFailedException`.
+**Skills.** `explain` / `summary` / `mnemonic` are instruction files the agent
+reads; `quiz` is a deterministic service exposed as `@Tool`. Tools enforce the
+rules (ownership, range, grading threshold) in code; the model only decides
+when to call them. The streamed summary (ADR-034) and the quiz panel endpoints
+keep their current behavior, driven by the same skills.
 
-It's transport-neutral: `SessionServiceImpl.sendMessage` and
-`VoiceConversationService` are adapters; the engine never sees HTTP.
+It stays transport-neutral: `SessionServiceImpl.sendMessage` and
+`VoiceConversationService` are adapters.
 
-### Conversational capabilities (`conversation/capability`)
-
-`ConversationCapability` beans — `quiz`, `summary`, `explain`, `mnemonic` —
-each produce the reply text for one turn. Not an agent framework. Routing is
-**provider-neutral** (no native tool calling, no keyword matching): the router
-instructions are appended to the system prompt, and when a capability fits the
-model replies with only `{"capability":"<name>"}`, which `CapabilityRegistry`
-recognises strictly. A quick-action button skips routing by passing
-`capabilityHint`; every turn (quick-action or plain chat) carries the required
-activity range (`pageStart`/`pageEnd`, ADR-026) — there is exactly one range
-concept, no reading-position fallback and no `@page` text override anymore.
-`ConversationEngine.resolveActivityContent` clamps that range to the document
-and resolves it once, through `ActivityContentService` (ADR-025), into either
-a document reference or plain text. `quiz` and `summary` reuse
-`QuizService.generateComprehensionQuestion(Session, ActivityContent)` /
-`ReportService.generateSummaryText(Session, ..., ActivityContent)`, so every
-capability gets the same resolved content the engine already computed for
-this turn.
-The conversational quiz only *asks* — scored `QuizAttempt` rows stay on the
-`POST /quiz/answer` panel flow. See ADR-008.
+**To remove with `V3`:** `AiProfile`, `AppProfileSlot`, `ReaderProfile` and
+their services/backfills, the profile parts of `SlotPromptCatalog` /
+`catalog.yml`, `PromptAssembler`'s slot layering, `CapabilityRegistry`'s JSON
+routing, `User.enabledCapabilities`, and every `difficulty` field.
 
 ### Voice (`voice`)
 
@@ -276,6 +254,13 @@ appears the work is "add an SSE endpoint + a streaming provider method", not a
 rewrite. See ADR-010.
 
 ## AI configuration
+
+*(planned)* The four providers stay (Claude, OpenAI, Kimi, Ollama — Ollama is
+dev-only) and stay selectable per session, but are reached through Spring AI
+`ChatClient`s instead of the hand-written HTTP providers below, so tool calling
+and memory work the same for all. Kimi goes through the OpenAI-compatible
+client with its own base URL. The description below is the current
+implementation.
 
 The `AiProvider` interface (package `ai`) has 4 implementations, **all always registered** as named Spring beans (`@Component("claude")`, `@Component("openai")`, etc.) — unlike an earlier version of this file, they're no longer gated to a single active one. `AiProviderRegistry` holds all 4 (`Map<String, AiProvider>`, auto-populated by Spring from the bean names) and resolves which one to use per call: a specific name if given and known, otherwise `booki.ai.default-provider`.
 
@@ -300,7 +285,7 @@ The `AiProvider` interface (package `ai`) has 4 implementations, **all always re
 
 ### Where AI is actually called vs. templated
 
-- **Chat, quiz question generation, quiz grading, summary generation** — all real AI calls, grounded in the session's reading — the actual pages (Claude/OpenAI: the requested range physically cut from the PDF and sent inline, fresh each turn — ADR-028) or plain text extracted on the fly (Kimi/Ollama), both resolved by `ActivityContentService` (ADR-025) — plus the layered prompt `PromptAssembler` builds, with the matching `fn_*` App Profile slot layered in for the capability calls (`docs/prompts.md`). Quiz generation asks for `questionCount` questions in **one** call, each in a `PAGE: n` / `QUESTION: ...` block spread across the range; quiz grading asks the model for a `SCORE:` (0–1) + a teaching `FEEDBACK:` that states the answer (the `fn_answer_grading` locked frame); `QuizServiceImpl.parseGrade` derives `correct = score ≥ 0.6` so the correction report is internally consistent (ADR-023). A response that doesn't follow the format degrades to `score=0` / a single whole-reply question, feedback/question = the raw text. (Provider *failures* no longer reach the parser — see below.)
+- **Chat, quiz question generation, quiz grading, summary generation** — all real AI calls, grounded in the session's reading — the actual pages (Claude/OpenAI: the requested range physically cut from the PDF and sent inline, fresh each turn — ADR-028) or plain text extracted on the fly (Kimi/Ollama), both resolved by `ActivityContentService` (ADR-025) — plus the prompt described in `docs/prompts.md` (today still `PromptAssembler`'s layers; planned: agent + skills). Quiz generation asks for `questionCount` questions in **one** call, each in a `PAGE: n` / `QUESTION: ...` block spread across the range; quiz grading asks the model for a `SCORE:` (0–1) + a teaching `FEEDBACK:` that states the answer (an output format the code parses); `QuizServiceImpl.parseGrade` derives `correct = score ≥ 0.6` so the correction report is internally consistent (ADR-023). A response that doesn't follow the format degrades to `score=0` / a single whole-reply question, feedback/question = the raw text. (Provider *failures* no longer reach the parser — see below.)
 - **Progress/quiz-correction PDF reports** (`POST /sessions/{id}/reports/*`) — deliberately stay template-based, no AI call. These are factual recaps (page counts, past Q&A already graded) where a template is more reliable than an LLM restating numbers.
 
 Variables, in `.env` at the **repo root** (sibling of `.env.example`, not inside `backend/`) or the shell environment:

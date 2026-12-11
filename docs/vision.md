@@ -12,21 +12,20 @@ PWA application.
 - Reading is never blocked: BooKI accompanies, it doesn't turn reading into homework.
 - The core unit is the **session**: an open-ended reading journey with its own context and a recorded reading-progress marker. AI activities run on a separate, reader-controlled page range.
 - Text and voice are the **same** conversation — one engine, one history, one context.
-- A **tutor profile** (the code calls it an *AI Profile*) is the full editable set of prompts a session runs on — persona, difficulty, per-function behavior (`docs/prompts.md`).
-- Quiz, summary and explanation are conversational capabilities, not separate destinations.
+- A session runs one **agent**: a teacher described in one short text (personality, how it explains, who reads, difficulty). **BooKI** is the built-in one; users can write their own (`docs/prompts.md`).
+- Explanation, summary, memory aids and quizzes are **skills** the agent picks during the conversation, not separate destinations.
 - The PDF stays the visual protagonist; the UI never becomes an LMS or a dashboard.
 
 ## Core flow
 
 1. Upload a PDF.
-2. Choose where to start and create a session (difficulty, language, tutor profile, reader profile).
+2. Create a session (agent and language).
 3. Open the reader.
 4. Read, type, or speak with BooKI.
-5. Get contextual answers grounded in a bounded window around the current page,
-   or name a page range explicitly.
-6. Set an activity page range (it starts as the pages read so far and follows
-   along) that bounds the quiz, summaries and quick-actions, or ask BooKI to
-   explain a passage or build a mnemonic in the same conversation.
+5. Get contextual answers grounded in the activity page range (it starts as the
+   pages read so far and follows along; the reader can set it).
+6. Let the agent pick a skill, or ask for one with a quick action or a command
+   (`/explicar`, `/resumen`, `/mnemotecnia`, `/quiz`) in the same conversation.
 
 ## Deliberately out of scope
 

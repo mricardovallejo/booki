@@ -3,7 +3,7 @@
 ## Technologies
 
 - React 18 + TypeScript (`strict`, `noUnusedLocals`, `noUnusedParameters`)
-- Vite (dev server + build). `App.tsx` `React.lazy`-loads the heavy screens (Session — react-pdf/pdf.js — plus AiProfiles and Profile) behind a `<Suspense>`, so the login/library entry chunk stays small.
+- Vite (dev server + build). `App.tsx` `React.lazy`-loads the heavy screens (Session — react-pdf/pdf.js — plus Agents and Profile) behind a `<Suspense>`, so the login/library entry chunk stays small.
 - ESLint — `.eslintrc.cjs` (`@typescript-eslint` + `react-hooks` + `react-refresh`); `npm run lint` is a CI gate (see `.github/workflows/ci.yml`)
 - Tailwind CSS — the palette lives once as RGB channels in `src/index.css` (`:root`), referenced from `tailwind.config.js` via `rgb(var(--color-*) / <alpha-value>)`
 - react-pdf for PDF rendering
@@ -21,7 +21,7 @@
   - **BooKI** is the built-in system agent: always listed, the default until the user picks another, and its content is never sent to the client — no view, edit, duplicate, or delete. `Duplicate` only exists for the user's own agents.
   - *Skills* tab: read-only list of skills (`GET /skills`) — name, slash command, and whether it's instructions (`text`) or backend code (`tool`).
   - Replaces the old Reading setup page: tutor profile, reader profile, App Profile slots (difficulty rubrics, function prompts, capability routing) and the account-wide "Capabilities allowed" toggles are gone. Who reads and how demanding to be now live in the agent's Markdown.
-- **ProfilePage** — "Account details": edit the current user's name and `defaultReportEmail` (one address, or several separated by `;` — pre-fills the "email report" box everywhere else; learning preferences live in reader profiles — `docs/prompts.md`).
+- **ProfilePage** — "Account details": edit the current user's name and `defaultReportEmail` (one address, or several separated by `;` — pre-fills the "email report" box everywhere else; who reads and how they like to learn live in the user's agents — `docs/prompts.md`).
 
 All routes except `/login` are wrapped in `ProtectedRoute`, which redirects to `/login` when there's no authenticated user (see `context/AuthContext`).
 

@@ -1,5 +1,10 @@
 # AI and voice in BooKI
 
+> **Agentic rework (ADR-035, branch `BookiAgentic`).** The target: a session
+> runs one agent that picks skills, on Spring AI `ChatClient`s, with a prompt
+> ordered for prompt caching (`docs/prompts.md`). Voice keeps the same
+> pipeline. Sections below marked *today* describe the current Spring code.
+
 ## Conversation architecture
 
 Text, quick-action buttons and voice all converge on one **`ConversationEngine`**
@@ -20,19 +25,23 @@ The engine knows nothing about transport (REST / SSE / WebSocket). Today the
 transports are `POST /api/sessions/{id}/messages` (text) and
 `POST /api/sessions/{id}/voice` (audio).
 
-### The layered system prompt
+### The system prompt
 
-Voice runs through the exact same assembled prompt as text — the core, the
-session's AI Profile layers (difficulty, persona, reader context, function
-instructions when a capability runs), the session facts, and the document
-section (the real PDF for Claude/OpenAI, plain text for Kimi/Ollama). Voice
+Voice runs through the exact same prompt as text. Target: base rules → the
+session's agent snapshot → fixed skills → index of on-demand skills → the
+document section (today: the core plus the session's profile layers and slots) (the real PDF for Claude/OpenAI, plain text for Kimi/Ollama). Voice
 turns also carry the required activity `pageStart`/`pageEnd`, same as text
 (ADR-026). See `docs/prompts.md`.
 
-Chat, the conversational capabilities, and standalone quiz/summary generation all
-use this same builder.
+Chat, the skills, and standalone quiz/summary generation all use this same
+builder.
 
 ## AI providers
+
+*Target:* the same four providers through Spring AI — one `ChatClient` per
+provider, built once, with the skills as default tools, the chat memory advisor
+and (Claude) prompt-caching options. Kimi uses the OpenAI-compatible client.
+Ollama stays selectable for development, with no caching work. *Today:*
 
 - Interface: `AiProvider.converse(systemPrompt, context, userMessage)`.
 - Implementations, all always-registered named beans behind `AiProviderRegistry`:
@@ -59,30 +68,25 @@ use this same builder.
 | `kimi`   | `KIMI_API_KEY`, `KIMI_MODEL`, `KIMI_BASE_URL` | `kimi-k2` |
 | `ollama` | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` (no key) | `llama3.2:1b` |
 
-## Conversational capabilities (ADR-008)
+## Skills (ADR-035 — replaces the capabilities of ADR-008)
 
-Quiz, summary, explain and mnemonic are usable **inside the conversation**, not
-just their own panels. Small `ConversationCapability` beans (`name`,
-`modelDescription`, `execute`) held by `CapabilityRegistry`. Not an agent
-framework.
+Explain, summary, mnemonic and quiz are **skills** the agent uses inside the
+conversation — the panels still exist.
 
-- **Routing is provider-neutral** — no native tool calling (four different wire
-  formats), no keyword matching. `CapabilityRegistry.routerInstructions()` is
-  appended to the system prompt; when a capability fits, the model replies with
-  *only* `{"capability":"<name>"}` and `parseDirective()` recognises that
-  strictly. Otherwise the reply is a normal answer.
-- **Quick-action buttons** send their natural-language text plus an optional
-  `capabilityHint` on `POST /messages` — the engine runs that capability
-  directly, no routing call.
-- **Conversational quiz asks a question only.** The reader's answer and any
-  "give me a hint" are ordinary chat turns. Scored `QuizAttempt` rows stay
-  exclusive to the `POST /sessions/{id}/quiz/answer` panel flow, so Progress and
-  Reports are unaffected. The question is restricted to the page blocks selected
-  for that conversation turn.
-
-Capabilities reuse the existing services and receive the engine's selected page
-context: `QuizService.generateComprehensionQuestion(Session, pageContextText)`
-and `ReportService.generateSummaryText(Session, …, pageContextText)`.
+- **The agent picks** through Spring AI **tool calling** (one contract across
+  providers). This replaces the `{"capability":"<name>"}` JSON directive and
+  `CapabilityRegistry`.
+- **Fixed vs on-demand.** Skills listed in the agent's `fixed-skills` are in the
+  system prompt; the others appear as an index and are loaded with a
+  `loadSkill` tool when needed.
+- **Quick actions and slash commands** (`/explicar`, `/resumen`,
+  `/mnemotecnia`, `/quiz`) send `skill` on `POST /messages` or `/voice`; the
+  backend runs that skill directly.
+- **Quiz is code.** Generation and grading are deterministic services exposed as
+  `@Tool`s; the conversational quiz asks a question only, and scored
+  `QuizAttempt` rows stay in the `POST /sessions/{id}/quiz/answer` panel flow.
+- *Today* the Spring code still routes with `CapabilityRegistry` and
+  `capabilityHint`; see ADR-008 for that design.
 
 ## Voice (ADR-009 — supersedes the Web Speech API decision, ADR-002)
 
@@ -217,8 +221,8 @@ interfaces are already shaped for it (and for a future streaming method).
 
 ## Example interactions
 
-- "BooKI, I didn't understand this part." → `explain`
+- "BooKI, I didn't understand this part." → the agent uses `explain`
 - "Ask me a question about what I just read." → `quiz`
 - "Give me a hint." → ordinary chat turn
-- "Summarize these pages." → `summary`
-- "Help me remember this." → `mnemonic`
+- "Summarize these pages." or `/resumen` → `summary`
+- "Help me remember this." or `/mnemotecnia` → `mnemonic`

@@ -42,9 +42,8 @@ your own tags, and "Long reads". Search by title to jump back in.
 ![Library](docs/images/library.png)
 
 ### Start reading anywhere in the book — a *session*
-A session is one open-ended reading journey. Choose the page to start on, a
-difficulty, the language BooKI replies in, and which tutor/reader profile to
-use. The whole PDF stays available; BooKI just records how far you've read.
+A session is one open-ended reading journey. Choose the language BooKI replies in
+and which agent teaches it. The whole PDF stays available; BooKI just records how far you've read.
 
 ![Create a session](docs/images/create-session.png)
 
@@ -73,13 +72,16 @@ leave the reader.
 
 ![Summary](docs/images/summary.png)
 
-### Tune how it teaches, and who's reading
-A **tutor profile** is the full set of prompts a session runs on — its persona,
-what each difficulty level means, and how it handles quizzes, summaries and
-explanations. A **reader profile** describes who's reading (their level, their
-goal, the subject). Keep a different one per subject you study.
+### Pick your teacher — or write your own
+An **agent** is the teacher a session runs on: its personality, how it
+explains, who's reading and how demanding it is, all in one short text.
+**BooKI** is the built-in teacher; write your own from a guided template and
+keep a different one per subject you study. The agent picks the right
+**skill** — explain, summarize, build a memory aid, quiz you — or you ask for
+one with a button or a command like `/resumen`.
+*(Agentic version in progress on branch `BookiAgentic`, ADR-035.)*
 
-![Reading setup](docs/images/reading-setup.png)
+![Agents](docs/images/agents.png)
 
 ### Follow your progress
 Each session tracks how far you've read, how many questions you've asked, and
@@ -96,7 +98,7 @@ Linux, or just use it in the browser.
 ## In four steps
 
 1. **Upload a PDF** from the home screen.
-2. **Create a session** — pick a starting page, difficulty, tutor and reader profile.
+2. **Create a session** — pick the agent and the language.
 3. **Read and ask** — move through the PDF and talk to BooKI by text or voice.
 4. **Check yourself** — run a quiz or ask for a summary on the pages you've read.
 
@@ -117,7 +119,7 @@ Linux, or just use it in the browser.
 
 A cloud-based conversational reading assistant: open-ended PDF reading sessions
 with a context-aware AI you talk to by text or voice, a unified conversation
-engine (text + voice + capabilities), per-session AI provider, quiz, progress
+engine (text + voice) where one agent picks skills, per-session AI provider, quiz, progress
 and reports, and cloud STT/TTS. One responsive web / PWA app for Android,
 Windows and Linux.
 
@@ -196,7 +198,7 @@ Turn the auto-added welcome document off with `WELCOME_DOCUMENT_ENABLED=false`.
 - [docs/architecture.md](docs/architecture.md) — stack and structure.
 - [docs/backend.md](docs/backend.md) — backend details and AI configuration.
 - [docs/frontend.md](docs/frontend.md) — frontend details.
-- [docs/prompts.md](docs/prompts.md) — prompts, AI Profiles (persona, difficulty, per-function) and reader profiles.
+- [docs/prompts.md](docs/prompts.md) — agents, skills, and how the prompt is built (prompt caching).
 - [docs/ai-voice.md](docs/ai-voice.md) — AI and voice strategy.
 - [docs/decisions.md](docs/decisions.md) — architecture decisions.
 - [docs/agent-memory.md](docs/agent-memory.md) — compact summary.
@@ -206,15 +208,17 @@ Turn the auto-added welcome document off with `WELCOME_DOCUMENT_ENABLED=false`.
 ### Status
 
 Core product in place: authentication, PDF library and per-page extraction,
-open-ended reading sessions, AI Profiles + reader profiles (the per-session
-prompt set — `docs/prompts.md`), the unified conversation engine (text + voice +
-capabilities), per-session AI provider, quiz, progress, reports, and cloud
+open-ended reading sessions, tutor + reader profiles (being replaced by agents
+and skills — ADR-035, `docs/prompts.md`), the unified conversation engine (text
++ voice + capabilities), per-session AI provider, quiz, progress, reports, and cloud
 STT/TTS. A post-review hardening pass (ADR-016) added `/actuator` auth, security
 headers/CSP, request validation, provider timeouts, transactions, an ESLint gate
 and a deploy-time test gate. Voice streaming (incremental STT/TTS) is architected
 but not wired — see [docs/ai-voice.md](docs/ai-voice.md) "Streaming".
 
-**Next:** broader backend test coverage (controller / repository / security),
-then the smaller ADR-016 leftovers.
+**In progress (branch `BookiAgentic`):** the agentic rework — agents and
+skills instead of profiles and prompt slots. Done: frontend, mock, API contract,
+`V2__agents.sql`. Next: the Spring AI backend (agent conversation, skills as
+tools, prompt caching), then `V3` to drop the old profile tables.
 
 </details>

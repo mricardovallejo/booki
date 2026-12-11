@@ -31,8 +31,11 @@ booki/
 
 The reading **Session** is the context. Every way of talking to BooKI —
 typing, a quick-action button, or speaking — converges on one
-**`ConversationEngine`**, which composes that session context with conversational
-**capabilities** and an **AI provider**.
+**`ConversationEngine`**, which runs the session's **agent** (a teacher written
+in Markdown, snapshotted when the session starts) with its **skills** on an
+**AI provider**. *Agentic rework in progress — ADR-035, branch `BookiAgentic`:
+the diagram and bullets below show the target; the Spring code still uses the
+slot-based prompt until the backend step lands.*
 
 Sessions are open-ended: `startPage` is just where the session opens (not a
 locked range — `CreateSessionModal` doesn't even ask for it), `endPage` is a
@@ -46,13 +49,15 @@ converted via the document's detected-or-manual offset) terms — see ADR-030.
 
 ```
   TEXT ─────────────┐
-  QUICK ACTION ─────┼──▶  ConversationEngine
+  QUICK ACTION / ───┤
+  SLASH COMMAND ────┼──▶  ConversationEngine
   VOICE ─▶ STT ─────┘         │
-                              ├─ SessionContext  (document, reading progress, current page,
-                              │                   language, AI Profile persona, account-wide
-                              │                   App Profile layers, recent history — docs/prompts.md)
-                              ├─ Capabilities    (quiz · summary · explain · mnemonic)
-                              ├─ AiProvider      (claude / openai / kimi / ollama)
+                              ├─ Agent snapshot  (base rules + agent .md + fixed skills
+                              │                   + skill index + active page range — docs/prompts.md)
+                              ├─ Skills          (explain · summary · mnemonic as instructions;
+                              │                   quiz as @Tool code) — the agent picks
+                              ├─ Memory          (session messages, conversation id = session id)
+                              ├─ ChatClient      (Spring AI — claude / openai / kimi / ollama)
                               │
                               └─▶ reply ──▶ persisted Message ──▶ (optional TTS)
 ```
@@ -63,9 +68,12 @@ converted via the document's detected-or-manual offset) terms — see ADR-030.
   are thin adapters.
 - **One `Message` model** for text and voice (`InputType.TEXT` / `VOICE`), one
   history window, one persistence path.
-- **Capabilities are conversational, not separate systems.** The model opts into
-  one via a provider-neutral routing directive, or a quick-action button names
-  one explicitly (`capabilityHint`). They reuse `QuizService` / `ReportService`.
+- **Skills are conversational, not separate systems.** The agent picks one
+  through Spring AI tool calling, or a quick action / slash command names one
+  explicitly (`skill`). The quiz skill is deterministic code (`@Tool`); the model
+  decides *when*, the code decides *whether* and *how* it's scored.
+- **Small, cacheable prompt.** Stable parts first (tools, base rules, agent,
+  fixed skills), variable parts last, so providers' prompt caching applies.
 - **Voice is cloud and provider-agnostic.** The browser only captures and plays
   audio; STT/TTS run on the backend with server-side credentials. Session
   language drives the locale.
@@ -74,17 +82,17 @@ converted via the document's detected-or-manual offset) terms — see ADR-030.
   `ConversationEngine.converseStreaming`) so an SSE path can be added later
   without touching what ships today.
 
-See `docs/decisions.md` (ADR-008 capabilities, ADR-009 voice, ADR-010 streaming)
+See `docs/decisions.md` (ADR-035 agents and skills, ADR-009 voice, ADR-010 streaming)
 and `docs/ai-voice.md` for the detail.
 
 ## Backend layers
 
 - `controller` → REST controllers (incl. `VoiceController`)
 - `service` → service interfaces
-- `service/impl` → implementations; the prompt assembly lives in `prompt/PromptAssembler` (`docs/prompts.md`). On sign-up `ReaderProfileProvisioner` seeds the reader profile inline, and `AuthServiceImpl` publishes `service/event/UserRegisteredEvent` which `WelcomeDocumentProvisioner` handles after commit to seed the bundled guide (ADR-020, ADR-022).
-- `src/main/resources/prompts/catalog.yml` → versioned canonical core, defaults and tutor personas; loaded and validated by `SlotPromptCatalog`
+- `service/impl` → implementations; today the prompt assembly lives in `prompt/PromptAssembler`, to be replaced by the agent conversation built on Spring AI (`docs/prompts.md`). On sign-up `AuthServiceImpl` publishes `service/event/UserRegisteredEvent` which `WelcomeDocumentProvisioner` handles after commit to seed the bundled guide (ADR-022).
+- `src/main/resources/prompts/catalog.yml` → today's versioned core and slot defaults (`SlotPromptCatalog`); planned: `resources/agents/booki.md` (system agent), `resources/agents/template.md`, `resources/skills/*.md`
 - `conversation` → `ConversationEngine`, `ConversationRequest/Result/Stream`
-- `conversation/capability` → `ConversationCapability` + registry + the 4 capabilities
+- `conversation/capability` → today's `ConversationCapability` + registry; planned: skills as Spring AI tools + `loadSkill`
 - `voice` → `SpeechToTextProvider` / `TextToSpeechProvider`, their OpenAI impls, `VoiceConversationService`
 - `domain` → JPA entities
 - `repository` → Spring Data JPA
@@ -96,7 +104,7 @@ and `docs/ai-voice.md` for the detail.
 
 ## Frontend layers
 
-- `src/pages` → screens (Login, Home eager; Session, AiProfiles, Profile `React.lazy` — Session pulls in react-pdf/pdf.js, kept out of the initial bundle)
+- `src/pages` → screens (Login, Home eager; Session, Agents, Profile `React.lazy` — Session pulls in react-pdf/pdf.js, kept out of the initial bundle)
 - `src/components` → reusable components (Layout, PdfViewer, ChatPanel, VoiceButton, QuizPanel, …) — see `docs/frontend.md`
 - `src/api` → backend calls, one file per resource (incl. `voice.ts`)
 - `src/hooks` → custom hooks on `src/api` (`useChat` with `send` + `sendVoice`, `useSession`, `useQuiz`, `useVoiceRecorder` for cloud capture, `useVoice` for the browser fallback, …)

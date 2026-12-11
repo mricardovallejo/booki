@@ -7,7 +7,9 @@
 
 > **Historical snapshot:** findings, file references, and terminology below
 > describe the repository on the evaluation date. The remediation note and
-> later ADRs—especially ADR-017 through ADR-021—describe the current design.
+> later ADRs—especially ADR-017 through ADR-021—describe the design that
+> followed; ADR-035 then replaced profiles with agents and skills, and native
+> tool calling replaces the "model-JSON routing" deferred below.
 
 ---
 

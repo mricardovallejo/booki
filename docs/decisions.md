@@ -57,6 +57,8 @@
 
 ## ADR-008: conversational capabilities via a provider-neutral intent layer
 
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
+
 - **Context**: Quiz, Summary and Explain should be usable *inside* the chat ("ask me a question about this", "summarize before I continue") without the reader navigating to a separate panel — while the existing Quiz panel and Summary modal stay exactly as they are. The clean way to let a model choose a tool is native function/tool calling, but BooKI's `AiProvider` abstraction is a single `String converse(system, context, user)` and the four providers (`claude`, `openai`, `kimi`, `ollama`) each have a different tool-call wire format and a multi-turn tool-result loop. Adding that now would destabilise every provider (the same reason Phase 5 keeps `converse()` non-streaming). Keyword matching (`if message.contains("quiz")`) was explicitly ruled out as fragile.
 - **Decision**:
   - A small `ConversationCapability` interface — `name()`, `modelDescription()`, `execute(CapabilityInvocation)` — with one bean per capability (`quiz`, `summary`, `explain`, `mnemonic`). This is **not** an agent framework: a capability returns the reply text for one turn and nothing else.
@@ -135,6 +137,8 @@ will use SSE, which every browser supports.
 
 ## ADR-015: AI Profiles replace Profile Masters + user context (supersedes ADR-006)
 
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
+
 - **Context**: the old model had three weak, disconnected prompt sources — a one-sentence app baseline, a 1–2 sentence Profile Master persona, and a free-text `user.systemPrompt`. Quiz/summary/explain each carried their own hardcoded one-line instruction in Java. "Difficulty" was a bare `easy|medium|hard` label the model interpreted however it wanted. Nothing was tunable without a redeploy, precedence between the layers was undefined, and the user could not see or shape most of it.
 - **Decision**: replace all three with one object — the **AI Profile** — that holds every editable prompt a session runs on (persona, reader context, three difficulty levels, per-function instructions, capability routing), plus structured `readerLevel` and `enabledCapabilities`. A fixed app-owned **core** (safety, grounding, output language, the precedence rule) stays outside it. A session points at exactly one profile and keeps it. Every account is seeded at registration with an editable copy of each shipped template; the templates are hidden originals used only to seed copies and to "restore to original", so a session never runs on a read-only profile. The full mechanics — slots, precedence, assembly, lifecycle, the "template updates never touch user profiles" rule — are in **`docs/prompts.md`**.
   - Key choices and why: **one object per session**, not a persona library + learner profile + function settings, because a profile is already per study-context. **Structured where the machine parses (output formats, the capability list), free text where the human tunes (tone).** **A profile is autonomous and never rewritten by an update** — zero surprises, and no reconciliation logic in the migration. **Provider-neutral routing** via a JSON directive, not native tool-calling.
@@ -161,6 +165,8 @@ will use SSE, which every browser supports.
 
 ## ADR-017: reader context is its own entity again (Reader Profiles) (adjusts ADR-015)
 
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
+
 - **Context**: ADR-015 folded the reader's own context into each AI Profile as a `reader_context` slot — "the profile is already per study-context". In use that was wrong: the reader is the same person across personas, but their context differs by *subject* (learning a language vs. reading philosophy vs. studying science), not by which tutor persona they pick. Every seeded AI Profile shipped with an empty `reader_context`, and the editor offered "copy reader context from another profile" — a control that only makes sense if reader context varied by persona. `reader_level` (a property of the reader) also sat on the AI Profile.
 - **Decision**: split the reader context back out into a **Reader Profile** — a named, reusable entity ("Languages", "Sciences", "Philosophy") holding `context` + `readerLevel`, with **no association to any AI Profile**. The **session** picks one AI Profile *and* one reader profile at creation (`session.aiProfileId`, `session.readerProfileId`); the reader profile is resolved from the session at turn time. A reader profile is **shared** — editing it changes it for every session that uses it. (A first pass paired the reader profile to the AI Profile via `AiProfile.readerProfileId`; the user rejected that — the master and the reader are orthogonal, so the choice belongs to the session.)
   - There is one built-in **read-only** reader profile ("General reader", an adaptive general-purpose scaffold, `readOnly`, `isDefault` until the user sets their own). You don't edit it — you **duplicate** it (like the AI Profile factory templates). `readerLevel` lives here and is also written into the assembled reader-context layer (`Reader level: intermediate.`), not just used as a difficulty hint.
@@ -172,6 +178,8 @@ will use SSE, which every browser supports.
 
 ## ADR-018: "Reading setup" — UI wording and layout only (adjusts ADR-017, frontend-only)
 
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
+
 - **Context**: the AI Profiles screen tested confusingly. "AI Profile" / "master" / "Master persona" were three names for one thing; the page was titled "Profiles" but also edited reader profiles, nested under the tutor editor's sidebar; "difficulty" appeared in three places with two vocabularies (`beginner/intermediate/advanced` vs `Easy/Medium/Advanced`); the reader Save/Delete were invisible whenever the read-only built-in reader was selected (which was the default).
 - **Decision** — **labels and layout in the frontend only. No backend, API, route, entity, or prompt-assembly change.** The code keeps `AiProfile` / `SlotKey` / `/ai-profiles`.
   - "AI Profile" → **"tutor profile"** in all UI copy; "Master persona" → just **"persona"** (reverting that part of ADR-017); the page → **"Reading setup"**; `ProfilePage` and its menu link → **"Account details"**.
@@ -181,6 +189,8 @@ will use SSE, which every browser supports.
 - **Consequence**: `docs/frontend.md`, `docs/prompts.md` (a "UI terminology" note draws the line between code/API names and UI labels). Nothing to migrate or redeploy.
 
 ## ADR-019: versioned prompt catalog and language-support shipped profiles
+
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
 
 - **Context**: the production core, shared SlotPrompt defaults and shipped tutor
   personas were long Java string literals in `SlotPromptCatalog`; locked frames
@@ -225,6 +235,8 @@ will use SSE, which every browser supports.
   but prompt bodies are not placed in environment variables.
 
 ## ADR-020: provision an editable default reader profile
+
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
 
 - **Context**: a newly registered account had only the shared, read-only reader
   templates. The Reader profile tab therefore opened on "General reader" with a
@@ -543,6 +555,8 @@ will use SSE, which every browser supports.
 
 ## ADR-029: difficulty, function prompts, routing, and capabilities move off AiProfile to an account-wide App Profile
 
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
+
 - **Context**: AiProfile (ADR-015/017's "tutor profile") carried four kinds
   of content: a persona, three difficulty rubrics, five function prompts
   (`fn_quiz_question`, `fn_answer_grading`, `fn_summary`, `fn_explain`,
@@ -681,6 +695,8 @@ will use SSE, which every browser supports.
   by this UI now.
 
 ## ADR-031: prompt catalog v2 — answer first, labeled outside knowledge, five distinct personas, upgrades that follow unedited copies
+
+> **Superseded by ADR-035** (agents and skills, branch `BookiAgentic`). Kept as history.
 
 - **Context**: in real use, replies hedged and handed questions back instead of
   answering ("guide their thinking instead of replacing it" in the core), and

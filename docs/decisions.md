@@ -776,3 +776,40 @@ will use SSE, which every browser supports.
   Each figure costs two small model calls. Figure files aren't removed when their
   document is deleted, the same as report files. Page citations use the PDF's own
   numbering, which can differ from the numbers printed on the pages.
+
+## ADR-035: agents and skills replace tutor, reader and App Profiles (branch `BookiAgentic`)
+
+- **Context**: every request glued together the core, the tutor persona, the
+  reader context, the App Profile's function prompts, difficulty rubrics and
+  routing, the page range, history and session data. The prompts were rigid,
+  slow, and diluted what mattered; the difficulty rubrics were never obeyed.
+- **Decision**: a session runs one **agent** — a teacher written as one
+  Markdown text (personality, how it explains, who reads, difficulty) — that
+  picks **skills** (explain, summary, mnemonic, quiz). `text` skills are
+  instructions; `tool` skills are backend code (quiz generation, grading). The
+  frontmatter `fixed-skills: [...]` keeps some skills always in the prompt;
+  the rest load on demand.
+  - **BooKI** is the system agent: it lives in code as a `.md`, is the default
+    for every account, and can't be read, edited, duplicated or deleted.
+    `users.default_agent_id` / `sessions.agent_id` NULL means BooKI.
+  - Users write their own agents from a guided template (≤ 4000 characters).
+  - A session **snapshots** its agent at creation (`sessions.agent_*`), so
+    edits or deletes only affect new sessions, and the prompt prefix stays
+    stable for prompt caching.
+  - Quick actions and slash commands (`/explicar`, `/resumen`,
+    `/mnemotecnia`, `/quiz`) send `skill`, replacing `capabilityHint`.
+    `difficulty`, `enabledCapabilities`, `/ai-profiles`, `/reader-profiles`
+    and `/app-profile` are gone from the contract (`docs/openapi.yaml`).
+- **Migration** (ADR-032, V1 stays frozen): `V2__agents.sql` is additive —
+  new `agents` table and columns, data carried over — so the current backend
+  keeps running until the Spring AI agent replaces it. Only tutor profiles the
+  user edited become agents (an edited "BooKI" becomes "BooKI (mine)"); the
+  user's own default reader profile is appended as "## Who reads". Existing
+  sessions get a snapshot of their migrated agent, else BooKI. `V3` (with the
+  backend rework) drops `ai_profiles`, `app_profile_slots`, `reader_profiles`,
+  the `difficulty` / `enabled_capabilities` / legacy link columns and
+  `agents.legacy_ai_profile_id`, and makes the snapshot columns NOT NULL.
+- **Consequence**: the frontend and Node mock already follow the new contract;
+  the Spring backend doesn't yet, so the branch's frontend can only run
+  against the mock until the backend step lands. Reader profiles other than a
+  user's default are not carried into agents (their rows stay until V3).

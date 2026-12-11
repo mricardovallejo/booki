@@ -3,16 +3,18 @@ info:
   title: booki-backend-api
   description: >
     API contract for BooKI's backend (Spring Boot, `backend/`). Text, quick
-    actions and voice all run through one `ConversationEngine`; quiz, summary,
-    explain and mnemonic are conversational capabilities on top of it. STT/TTS
+    actions and voice all run through one `ConversationEngine`; a session runs one
+    agent (a teacher written in Markdown) that picks skills — explain,
+    summary, mnemonic, quiz — on its own or when a quick action / slash
+    command asks for one. STT/TTS
     run server-side. Some descriptions still reference the older Node
     mock-backend under `mock-backend/`, which tracks the same request/response
     shapes.
 
 
     Every write body is `@Valid`-checked: free-text fields have length caps
-    (persona/App Profile slots/reader context ≤ 8000, names ≤ 120, prompts ≤
-    2000), `difficulty` ∈ `easy|medium|hard`, `deliverAs` ∈ `chat|pdf`, `lengthPages`
+    (agent content ≤ 4000, names ≤ 120, prompts ≤
+    2000), `skill` ∈ `explain|summary|mnemonic|quiz`, `deliverAs` ∈ `chat|pdf`, `lengthPages`
     ∈ 1–10, email fields must be well-formed. A violation is
     `400 {"error": "field: message"}`. An uncaught server error is a
     `500 {"error": "Something went wrong on our side. Please try again."}` —
@@ -39,37 +41,22 @@ tags:
     description: Uploading and managing PDF books.
   - name: Tags
     description: User-defined labels for organizing the library. A document can belong to any number of tags.
-  - name: AI Profiles
+  - name: Agents
     description: >
-      The "master" a session runs on — a name and a persona, nothing else.
-      Every account is seeded with an editable copy of each shipped template
-      (one flagged `isDefault`). What each difficulty level means, how BooKI's
-      functions behave, capability routing, and which capabilities are enabled
-      are all account-wide (see the **App Profile** tag and the `Users` `me`
-      endpoints) — not part of any one profile. The BooKI core is fixed and
-      never part of a profile. Who is reading is a separate **Reader Profile**
-      (see that tag); a session picks one tutor and one reader. Full model:
-      `docs/prompts.md`, ADR-015 + ADR-017 + ADR-029.
-  - name: App Profile
+      A teacher described in one Markdown text (personality, how it explains,
+      who reads, difficulty). BooKI is the built-in system agent: listed for
+      everyone, the default until the user picks another, and its content is
+      private — it can't be read, edited, duplicated or deleted. Users write
+      their own agents from a guided template. The frontmatter line
+      `fixed-skills: [...]` lists the skills always loaded in the agent's
+      prompt; every other skill is loaded on demand. A session snapshots its
+      agent at creation, so later edits only affect new sessions. Replaces
+      AI Profiles, Reader Profiles and the App Profile (ADR-035).
+  - name: Skills
     description: >
-      Account-wide, not tied to any one AI Profile: what each difficulty level
-      means (read only when generating or grading a quiz question — chat,
-      voice, and summaries never read it), and how BooKI's five functions
-      (quiz question, answer grading, summary, explain, mnemonic) and
-      capability routing behave. One editable set of 9 slots per account,
-      seeded from the shipped catalog at registration. See `docs/prompts.md`,
-      ADR-029.
-  - name: Reader Profiles
-    description: >
-      Who is reading, in one study context ("Languages", "Sciences",
-      "Philosophy"): their goal, prior knowledge, how they like to learn, any
-      accessibility need. Not tied to any AI Profile — a session picks one via
-      `readerProfileId`. Registration provisions an editable `My reader profile`
-      copied from the General reader scaffold and makes it the account default.
-      Every user also sees shipped **read-only** reader templates
-      (the default "General reader" scaffold and "Language-support reader")
-      plus their own; duplicate a shipped template to customize it. Editing a reader profile changes it for
-      every session that uses it.
+      Pedagogical tools an agent can use. `text` skills are instructions the
+      agent reads; `tool` skills are backend code it calls (quiz generation,
+      grading). Read-only.
   - name: Sessions
     description: A reading journey through one document — the core unit of the product.
   - name: Quiz
@@ -227,10 +214,8 @@ paths:
       summary: Update the current user's profile
       operationId: updateCurrentUser
       description: >
-        The display name, `enabledCapabilities` — the account-wide set (see
-        the App Profile tag), not per AI Profile — and/or
-        `defaultReportEmail`. The reader's learning context lives in reader
-        profiles (see the Reader Profiles tag), not on the user.
+        The display name and/or `defaultReportEmail`. Who is reading and how
+        BooKI teaches live in agents (see the Agents tag), not on the user.
       requestBody:
         content:
           application/json:
@@ -238,9 +223,6 @@ paths:
               type: object
               properties:
                 name: { type: string }
-                enabledCapabilities:
-                  type: array
-                  items: { type: string, enum: [quiz, summary, explain, mnemonic] }
                 defaultReportEmail:
                   type: string
                   description: >
@@ -542,15 +524,14 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /ai-profiles:
+  /agents:
     get:
-      tags: [AI Profiles]
-      summary: List AI Profiles
-      operationId: listAiProfiles
+      tags: [Agents]
+      summary: List agents
+      operationId: listAgents
       description: >
-        The current user's own AI Profiles — every account is seeded at
-        registration with one editable copy of each shipped template (one flagged
-        `isDefault`). Summaries omit `persona`; fetch one profile for its persona.
+        BooKI (system) first, then the caller's own agents. Exactly one has
+        `isDefault: true` — BooKI unless the user picked another.
       responses:
         "200":
           description: OK
@@ -558,279 +539,99 @@ paths:
             application/json:
               schema:
                 type: array
-                items: { $ref: "#/components/schemas/AiProfileSummary" }
+                items: { $ref: "#/components/schemas/AgentSummary" }
         "401":
           $ref: "#/components/responses/Unauthorized"
-
-  /ai-profiles/{id}:
-    get:
-      tags: [AI Profiles]
-      summary: Get one AI Profile
-      operationId: getAiProfile
-      parameters:
-        - $ref: "#/components/parameters/AiProfileId"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AiProfile" }
-        "404":
-          $ref: "#/components/responses/NotFound"
-    patch:
-      tags: [AI Profiles]
-      summary: Update one of my AI Profiles
-      operationId: updateAiProfile
-      description: >
-        Edits the profile name and/or persona. Difficulty, function prompts,
-        routing, and enabled capabilities are account-wide — see the App
-        Profile tag and `PATCH /users/me`, not this endpoint.
-      parameters:
-        - $ref: "#/components/parameters/AiProfileId"
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                name: { type: string, maxLength: 120 }
-                persona: { type: string, maxLength: 8000 }
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AiProfile" }
-        "404":
-          $ref: "#/components/responses/NotFound"
-    delete:
-      tags: [AI Profiles]
-      summary: Delete one of my AI Profiles
-      operationId: deleteAiProfile
-      description: >
-        Sessions that already used this profile keep their history. `400` if it
-        is the user's only profile.
-      parameters:
-        - $ref: "#/components/parameters/AiProfileId"
-      responses:
-        "204":
-          description: Deleted
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /ai-profiles/{id}/duplicate:
     post:
-      tags: [AI Profiles]
-      summary: Duplicate an AI Profile
-      operationId: duplicateAiProfile
+      tags: [Agents]
+      summary: Create an agent
+      operationId: createAgent
       description: >
-        Creates a copy owned by the current user, with `persona`/
-        `personaOriginal` seeded from the source. The copy tracks the same
-        shipped template, so it can still be restored to the original.
-      parameters:
-        - $ref: "#/components/parameters/AiProfileId"
+        Without `content`, the agent starts from the guided template (see
+        `GET /agents/template`). `fixedSkills` is parsed from the frontmatter.
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
-                name: { type: string, description: "Defaults to \"<source name> (copy)\"" }
+                name: { type: string, maxLength: 120, description: "Defaults to the frontmatter `name`, else \"My teacher\"." }
+                content: { type: string, maxLength: 4000 }
       responses:
         "201":
           description: Created
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AiProfile" }
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /ai-profiles/{id}/revert:
-    post:
-      tags: [AI Profiles]
-      summary: Restore this profile's persona to its original text
-      operationId: revertAiProfilePersona
-      description: Sets `persona` back to `personaOriginal`. No request body.
-      parameters:
-        - $ref: "#/components/parameters/AiProfileId"
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AiProfile" }
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /ai-profiles/{id}/restore:
-    post:
-      tags: [AI Profiles]
-      summary: Restore the whole profile to its original template
-      operationId: restoreAiProfile
-      description: >
-        Resets `persona` to the shipped template this profile is a copy of.
-        The profile name is kept.
-      parameters:
-        - $ref: "#/components/parameters/AiProfileId"
-      responses:
-        "200":
-          description: Restored
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AiProfile" }
+              schema: { $ref: "#/components/schemas/Agent" }
         "400":
           $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
 
-  /app-profile:
+  /agents/template:
     get:
-      tags: [App Profile]
-      summary: Get the account-wide App Profile (all 9 slots)
-      operationId: listAppProfile
-      description: >
-        What each difficulty level means, how BooKI's five functions behave,
-        and the capability-routing instruction — the same regardless of which
-        AI Profile (tutor) is active. Seeded from the shipped catalog at
-        registration.
+      tags: [Agents]
+      summary: The starting Markdown for a new agent
+      operationId: getAgentTemplate
       responses:
         "200":
           description: OK
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: "#/components/schemas/AppProfileSlot" }
-        "401":
-          $ref: "#/components/responses/Unauthorized"
+                type: object
+                properties:
+                  content: { type: string }
+                  maxChars: { type: integer, example: 4000 }
+                required: [content, maxChars]
+
+  /agents/default:
     put:
-      tags: [App Profile]
-      summary: Update one or more App Profile slots
-      operationId: updateAppProfile
-      description: A slot key missing from the list is left unchanged.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                slots:
-                  type: array
-                  items:
-                    type: object
-                    required: [key, text]
-                    properties:
-                      key: { type: string, maxLength: 40 }
-                      text: { type: string, maxLength: 8000 }
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/AppProfileSlot" }
-
-  /app-profile/{key}/revert:
-    post:
-      tags: [App Profile]
-      summary: Restore one App Profile slot's original text
-      operationId: revertAppProfileSlot
-      description: Sets the given slot's `text` back to its `originalText`. No request body.
-      parameters:
-        - name: key
-          in: path
-          required: true
-          schema: { type: string }
-          example: fn_quiz_question
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/AppProfileSlot" }
-        "400":
-          $ref: "#/components/responses/BadRequest"
-
-  /app-profile/restore:
-    post:
-      tags: [App Profile]
-      summary: Restore every App Profile slot to its shipped default
-      operationId: restoreAppProfile
-      responses:
-        "200":
-          description: Restored
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/AppProfileSlot" }
-
-  /reader-profiles:
-    get:
-      tags: [Reader Profiles]
-      summary: List reader profiles
-      operationId: listReaderProfiles
-      description: Shipped read-only reader templates plus the current user's own.
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/ReaderProfile" }
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-    post:
-      tags: [Reader Profiles]
-      summary: Create a reader profile
-      operationId: createReaderProfile
+      tags: [Agents]
+      summary: Pick the agent new sessions start with
+      operationId: setDefaultAgent
       description: >
-        Creates one owned by the current user. `fromId` copies an existing
-        profile's `context` / `readerLevel` (defaults to the General reader scaffold).
+        `agentId` null or BooKI's id resets to BooKI. Deleting the default
+        agent also falls back to BooKI.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [name]
               properties:
-                name: { type: string, maxLength: 120 }
-                context: { type: string, maxLength: 4000 }
-                readerLevel:
-                  allOf: [{ $ref: "#/components/schemas/ReaderLevel" }]
-                  nullable: true
-                fromId: { type: integer, description: "Copy context/level from this profile" }
+                agentId: { type: integer, nullable: true }
       responses:
-        "201":
-          description: Created
+        "200":
+          description: The refreshed list
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ReaderProfile" }
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentSummary" }
+        "404":
+          $ref: "#/components/responses/NotFound"
 
-  /reader-profiles/{id}:
-    patch:
-      tags: [Reader Profiles]
-      summary: Update one of my reader profiles
-      operationId: updateReaderProfile
-      description: >
-        Shipped templates are read-only (`404` here). `isDefault: true` makes
-        this the user's default; it can't be unset directly (set another one).
+  /agents/{id}:
+    get:
+      tags: [Agents]
+      summary: Get one agent
+      operationId: getAgent
+      description: For the system agent (BooKI), `content` is always null.
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: integer }
+        - $ref: "#/components/parameters/AgentId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agent" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Agents]
+      summary: Update one of my agents
+      operationId: updateAgent
+      parameters:
+        - $ref: "#/components/parameters/AgentId"
       requestBody:
         content:
           application/json:
@@ -838,37 +639,71 @@ paths:
               type: object
               properties:
                 name: { type: string, maxLength: 120 }
-                context: { type: string, maxLength: 4000 }
-                readerLevel:
-                  type: string
-                  enum: [beginner, intermediate, advanced, ""]
-                  description: A level, or "" to clear it. Omit to leave unchanged.
-                isDefault: { type: boolean, enum: [true] }
+                content: { type: string, maxLength: 4000 }
       responses:
         "200":
-          description: Updated
+          description: Updated — running sessions keep their snapshot
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ReaderProfile" }
-        "404":
-          $ref: "#/components/responses/NotFound"
+              schema: { $ref: "#/components/schemas/Agent" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: The system agent, or not the caller's agent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
     delete:
-      tags: [Reader Profiles]
-      summary: Delete one of my reader profiles
-      operationId: deleteReaderProfile
+      tags: [Agents]
+      summary: Delete one of my agents
+      operationId: deleteAgent
       description: >
-        Shipped templates cannot be deleted (`404`). Sessions that used the
-        deleted profile fall back to the user's default at read time.
+        Sessions that used it keep their snapshot. If it was the default,
+        new sessions go back to BooKI.
       parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: integer }
+        - $ref: "#/components/parameters/AgentId"
       responses:
         "204":
           description: Deleted
-        "404":
-          $ref: "#/components/responses/NotFound"
+        "403":
+          description: The system agent, or not the caller's agent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /agents/{id}/duplicate:
+    post:
+      tags: [Agents]
+      summary: Duplicate one of my agents
+      operationId: duplicateAgent
+      description: Named "<source name> (copy)". Never allowed for the system agent.
+      parameters:
+        - $ref: "#/components/parameters/AgentId"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agent" }
+        "403":
+          description: The system agent, or not the caller's agent
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /skills:
+    get:
+      tags: [Skills]
+      summary: List skills
+      operationId: listSkills
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Skill" }
 
   /sessions:
     post:
@@ -881,7 +716,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [documentId, difficulty]
+              required: [documentId]
               properties:
                 documentId: { type: integer }
                 title: { type: string, description: "Auto-generated from the document title and pages read if omitted" }
@@ -897,19 +732,14 @@ paths:
                 pageMode:
                   allOf: [{ $ref: "#/components/schemas/PageMode" }]
                   description: Whether startPage/endPage are physical or editorial page numbers. Defaults to physical.
-                aiProfileId:
+                agentId:
                   type: integer
                   nullable: true
                   description: >
-                    The AI Profile (persona) this session runs on. Omit to use
-                    the user's default profile. Kept for the session's life.
-                readerProfileId:
-                  type: integer
-                  nullable: true
-                  description: >
-                    The reader profile this session runs on. Omit to use the
-                    user's default. Kept for the session's life.
-                difficulty: { $ref: "#/components/schemas/Difficulty" }
+                    The agent this session runs. Omit to use the account's
+                    default (BooKI unless the user picked another). The agent
+                    is snapshotted now: later edits or a delete don't change
+                    this session.
                 language: { $ref: "#/components/schemas/SessionLanguage" }
       responses:
         "201":
@@ -941,16 +771,13 @@ paths:
   /sessions/{id}/context:
     get:
       tags: [Sessions]
-      summary: Inspect the layered prompt context for this session
+      summary: What the agent works with in this session
       operationId: getSessionContext
       description: >
-        Transparency endpoint: the ordered layers that shape BooKI's answers
-        for this session — the fixed BooKI core, the session's AI Profile
-        persona, the account-wide App Profile's per-function and routing
-        content, and the reader profile's context. The active difficulty
-        rubric is not one of these layers — it is read only inside quiz
-        question/grading calls, never for chat. Also returns `aiProfileName`
-        and `readerProfileName`. Surfaced in the "Context" info button.
+        Transparency endpoint behind the ℹ button: the session's agent
+        snapshot (name, whether it's the system agent, when it was taken) and
+        its skills split into `fixedSkills` (always in the prompt) and
+        `onDemandSkills` (loaded only when the agent decides to use one).
       parameters:
         - $ref: "#/components/parameters/SessionId"
       responses:
@@ -1011,10 +838,9 @@ paths:
       description: >
         Runs one conversational turn through `ConversationEngine`: the session's
         layered prompt (see `/sessions/{id}/context`) + recent history + the
-        session's `AiProvider`. If `capabilityHint` is set (or the model routes
-        to one), a conversational capability produces the reply instead — a
-        `quiz` question, a `summary`, an `explain`, or a `mnemonic`. The user
-        turn is persisted even if the provider then fails.
+        session's `AiProvider`. The agent decides which skill to use; if
+        `skill` is set (quick action or slash command), it runs that skill
+        directly. The user turn is persisted even if the provider then fails.
       parameters:
         - $ref: "#/components/parameters/SessionId"
       requestBody:
@@ -1027,9 +853,9 @@ paths:
               properties:
                 message: { type: string }
                 inputType: { $ref: "#/components/schemas/InputType" }
-                capabilityHint:
-                  allOf: [{ $ref: "#/components/schemas/CapabilityHint" }]
-                  description: Optional — set by a quick-action button to run that capability directly, skipping model routing.
+                skill:
+                  allOf: [{ $ref: "#/components/schemas/SkillKey" }]
+                  description: Optional — set by a quick action or a slash command (`/resumen`…) to run that skill directly.
                 pageStart:
                   type: integer
                   minimum: 1
@@ -1090,8 +916,8 @@ paths:
                     The recorded clip. Content-type must be one of
                     audio/webm, audio/ogg, audio/mp4, audio/mpeg, audio/mp3,
                     audio/wav — anything else is rejected before STT.
-                capabilityHint:
-                  $ref: "#/components/schemas/CapabilityHint"
+                skill:
+                  $ref: "#/components/schemas/SkillKey"
                 wantsAudioReply:
                   type: boolean
                   default: true
@@ -1163,12 +989,6 @@ paths:
               type: object
               required: [startPage, endPage]
               properties:
-                difficulty:
-                  allOf: [{ $ref: "#/components/schemas/Difficulty" }]
-                  description: >
-                    Overrides the session difficulty for this round only.
-                    What the level actually means comes from the account-wide
-                    App Profile, not the session's AI Profile.
                 questionCount: { type: integer, minimum: 1, maximum: 20, default: 3 }
                 startPage: { type: integer, minimum: 1, description: "First page for this quiz round — the shared activity range. Clamped to the document." }
                 endPage: { type: integer, minimum: 1, description: "Last page for this quiz round. Clamped to the document." }
@@ -1192,12 +1012,12 @@ paths:
       summary: Submit and grade one quiz answer
       operationId: submitQuizAnswer
       description: >
-        Mock logic: keyword-overlap scoring against the page's text, with a
-        pass threshold that gets stricter as `difficulty` increases. Every
+        Mock logic: keyword-overlap scoring against the page's text, with one
+        fixed pass threshold. Every
         call is persisted as a `QuizAttempt`, which is what
         `GET /sessions/{id}/quiz/attempts` and the PDF quiz report read from.
         Real backend: the session's AI provider judges the answer against the
-        page's text (calibrated to `difficulty`), keeping the same
+        page's text (as demanding as the session's agent says), keeping the same
         `{correct, score, feedback}` shape.
       parameters:
         - $ref: "#/components/parameters/SessionId"
@@ -1212,7 +1032,6 @@ paths:
                 pageNumber: { type: integer }
                 question: { type: string, description: "Echoed back verbatim into the stored QuizAttempt for the report" }
                 answer: { type: string }
-                difficulty: { $ref: "#/components/schemas/Difficulty" }
                 quizRequestId:
                   type: integer
                   description: >
@@ -1523,7 +1342,7 @@ components:
       in: path
       required: true
       schema: { type: integer }
-    AiProfileId:
+    AgentId:
       name: id
       in: path
       required: true
@@ -1559,10 +1378,52 @@ components:
       properties:
         error: { type: string }
 
-    CapabilityHint:
+    SkillKey:
       type: string
-      enum: [quiz, summary, explain, mnemonic]
-      description: A conversational capability to run directly for this turn.
+      enum: [explain, summary, mnemonic, quiz]
+      description: A skill to run directly for this turn.
+
+    Skill:
+      type: object
+      properties:
+        key: { $ref: "#/components/schemas/SkillKey" }
+        name: { type: string }
+        command: { type: string, description: "Slash command in the chat", example: /resumen }
+        kind:
+          type: string
+          enum: [text, tool]
+          description: "`text` = instructions the agent reads; `tool` = backend code the agent calls."
+        description: { type: string }
+      required: [key, name, command, kind, description]
+
+    AgentSummary:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        system:
+          type: boolean
+          description: True only for BooKI — no content, edit, duplicate or delete.
+        isDefault:
+          type: boolean
+          description: The agent new sessions start with.
+        fixedSkills:
+          type: array
+          items: { $ref: "#/components/schemas/SkillKey" }
+          description: From the `fixed-skills` frontmatter line.
+        updatedAt: { type: string, format: date-time }
+      required: [id, name, system, isDefault, fixedSkills, updatedAt]
+
+    Agent:
+      allOf:
+        - $ref: "#/components/schemas/AgentSummary"
+        - type: object
+          properties:
+            content:
+              type: string
+              nullable: true
+              description: The agent's Markdown. Always null for the system agent.
+          required: [content]
 
     VoiceCapabilities:
       type: object
@@ -1582,10 +1443,6 @@ components:
           description: BooKI's spoken reply (base64 MP3), or null when TTS is unavailable.
         audioContentType: { type: string, nullable: true, example: audio/mpeg }
       required: [userMessage, botMessage]
-
-    Difficulty:
-      type: string
-      enum: [easy, medium, hard]
 
     SessionLanguage:
       type: string
@@ -1622,10 +1479,6 @@ components:
         email: { type: string, format: email }
         name: { type: string }
         createdAt: { type: string, format: date-time }
-        enabledCapabilities:
-          type: array
-          description: Account-wide — not per AI Profile. See the App Profile tag.
-          items: { type: string, enum: [quiz, summary, explain, mnemonic] }
         defaultReportEmail:
           type: string
           nullable: true
@@ -1640,7 +1493,7 @@ components:
             `defaultReportEmail` if set, else the app's global default
             (`booki.email.default-report-recipient`), else null — what a
             report-sending form should prefill.
-      required: [id, email, name, createdAt, enabledCapabilities, defaultReportEmail, effectiveReportEmail]
+      required: [id, email, name, createdAt, defaultReportEmail, effectiveReportEmail]
 
     AuthResponse:
       type: object
@@ -1677,96 +1530,6 @@ components:
         createdAt: { type: string, format: date-time }
       required: [id, name, documentIds]
 
-    ReaderLevel:
-      type: string
-      enum: [beginner, intermediate, advanced]
-
-    ReaderProfile:
-      type: object
-      description: >
-        Who is reading, in one study context. `readOnly` is true for shipped
-        reader templates. Some templates provide language and communication
-        support without assigning a diagnosis. `readerLevel` also drives the create-session
-        difficulty suggestion and is written into the assembled reader-context.
-      properties:
-        id: { type: integer }
-        name: { type: string }
-        isDefault: { type: boolean }
-        readOnly: { type: boolean }
-        readerLevel:
-          allOf: [{ $ref: "#/components/schemas/ReaderLevel" }]
-          nullable: true
-        context: { type: string }
-        updatedAt: { type: string, format: date-time }
-      required: [id, name, isDefault, readOnly, readerLevel, context, updatedAt]
-
-    AiProfileSummary:
-      type: object
-      description: >
-        An AI Profile without its persona (list view). Enabled capabilities
-        live on `User`, not here — see the App Profile tag.
-      properties:
-        id: { type: integer }
-        name: { type: string }
-        isDefault:
-          type: boolean
-          description: True for the one profile pre-selected when creating a session.
-        updatedAt: { type: string, format: date-time }
-      required: [id, name, isDefault, updatedAt]
-
-    AiProfile:
-      allOf:
-        - $ref: "#/components/schemas/AiProfileSummary"
-        - type: object
-          description: >
-            A name and a persona — nothing else. Difficulty, function
-            prompts, routing, and enabled capabilities are all account-wide
-            (see the App Profile tag and `User`), not part of this.
-          properties:
-            persona: { type: string }
-            personaOriginal:
-              type: string
-              description: The shipped baseline for the Edited/Original badge and restore.
-            personaModified:
-              type: boolean
-              description: Computed — `persona != personaOriginal`. Not stored.
-          required: [persona, personaOriginal, personaModified]
-
-    AppProfileSlot:
-      type: object
-      description: >
-        One row of the account-wide App Profile: a difficulty rubric, a
-        function prompt, or the capability-routing instruction. `text` is the
-        editable body; the locked frame (`lockedPreamble` / `lockedPostamble`,
-        either may be null) is fixed because the app depends on its shape.
-        `originalText` is the shipped baseline used for the Edited/Original
-        badge and restore.
-      properties:
-        key:
-          type: string
-          enum:
-            - easy
-            - medium
-            - hard
-            - fn_quiz_question
-            - fn_answer_grading
-            - fn_summary
-            - fn_explain
-            - fn_mnemonic
-            - capability_routing
-        label: { type: string }
-        group:
-          type: string
-          enum: [difficulty, functions, routing]
-        lockedPreamble: { type: string, nullable: true }
-        lockedPostamble: { type: string, nullable: true }
-        text: { type: string }
-        originalText: { type: string }
-        modified:
-          type: boolean
-          description: Computed — `text != originalText`. Not stored.
-      required: [key, label, group, lockedPreamble, lockedPostamble, text, originalText, modified]
-
     Session:
       type: object
       properties:
@@ -1776,59 +1539,39 @@ components:
         startPage: { type: integer, description: "Page where this reading journey began." }
         endPage: { type: integer, description: "Furthest page reached; grows automatically as the reader advances." }
         currentPage: { type: integer, description: "Page currently displayed; may navigate anywhere in the document." }
-        difficulty: { $ref: "#/components/schemas/Difficulty" }
-        aiProfileId: { type: integer, nullable: true }
-        readerProfileId: { type: integer, nullable: true }
-        enabledCapabilities:
+        agentId:
+          type: integer
+          description: The agent snapshotted at creation (BooKI's id for the system agent).
+        agentName: { type: string }
+        skills:
           type: array
-          items: { $ref: "#/components/schemas/CapabilityHint" }
-          description: The account's enabled capabilities (see the App Profile tag). Drives which quick-action buttons show.
+          items: { $ref: "#/components/schemas/SkillKey" }
+          description: Skills available in this session. Drives the quick actions and slash commands.
         language: { $ref: "#/components/schemas/SessionLanguage" }
         aiProvider:
           type: string
           enum: [claude, openai, kimi, ollama]
           description: The resolved provider actually in effect — never null, even if the session didn't pick one explicitly.
         createdAt: { type: string, format: date-time }
-      required: [id, documentId, title, startPage, endPage, currentPage, difficulty, enabledCapabilities, language, aiProvider, createdAt]
+      required: [id, documentId, title, startPage, endPage, currentPage, agentId, agentName, skills, language, aiProvider, createdAt]
 
     SessionContext:
       type: object
-      description: >
-        Every part of the instructions BooKI reads before answering — not just the
-        editable ones. `group` lets a client fold the heavy parts (`functions`,
-        `routing`) away.
+      description: What the agent works with in this session — a snapshot frozen at creation.
       properties:
-        aiProfileId: { type: integer, nullable: true }
-        aiProfileName: { type: string, nullable: true }
-        readerProfileId: { type: integer, nullable: true }
-        readerProfileName: { type: string, nullable: true }
+        agentId: { type: integer }
+        agentName: { type: string }
+        agentSystem: { type: boolean }
+        agentSnapshotAt: { type: string, format: date-time }
         language: { $ref: "#/components/schemas/SessionLanguage" }
-        difficulty: { $ref: "#/components/schemas/Difficulty" }
-        enabledCapabilities:
+        documentTitle: { type: string, nullable: true }
+        fixedSkills:
           type: array
-          items: { $ref: "#/components/schemas/CapabilityHint" }
-        layers:
+          items: { $ref: "#/components/schemas/Skill" }
+        onDemandSkills:
           type: array
-          items:
-            type: object
-            properties:
-              key: { type: string }
-              group:
-                type: string
-                enum: [core, persona, reader, functions, routing, session]
-              label: { type: string }
-              editable:
-                type: boolean
-                description: False for the fixed parts (core, session facts); true otherwise.
-              source:
-                type: string
-                description: >
-                  Where the layer comes from, e.g. "App", "Session", "App
-                  Profile" (functions/routing — account-wide), or
-                  'AI profile "BooKI"' (persona).
-              content: { type: string, nullable: true }
-            required: [key, group, label, editable, source, content]
-      required: [aiProfileId, aiProfileName, language, difficulty, enabledCapabilities, layers]
+          items: { $ref: "#/components/schemas/Skill" }
+      required: [agentId, agentName, agentSystem, agentSnapshotAt, language, documentTitle, fixedSkills, onDemandSkills]
 
     Message:
       type: object
@@ -1852,9 +1595,7 @@ components:
     QuizConfig:
       type: object
       properties:
-        aiProfileId: { type: integer, nullable: true }
-        profileName: { type: string, nullable: true }
-        difficulty: { $ref: "#/components/schemas/Difficulty" }
+        agentName: { type: string, nullable: true }
         questionCount: { type: integer }
         startPage: { type: integer, description: "First page actually used for this quiz round." }
         endPage: { type: integer, description: "Last page actually used for this quiz round." }
@@ -1863,9 +1604,9 @@ components:
           description: >
             Identifies this quiz round — pass it to `submitQuizAnswer` and
             `sendQuizReport` so the report can show what was actually
-            requested (range, question count, difficulty), not just what got
+            requested (range, question count), not just what got
             answered. See ADR-030.
-      required: [difficulty, questionCount, startPage, endPage, quizRequestId]
+      required: [questionCount, startPage, endPage, quizRequestId]
 
     QuizGenerateResult:
       type: object
@@ -1894,10 +1635,9 @@ components:
         correct: { type: boolean }
         score: { type: number }
         feedback: { type: string }
-        difficulty: { $ref: "#/components/schemas/Difficulty" }
-        profileName: { type: string, nullable: true }
+        agentName: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
-      required: [id, pageNumber, question, answer, correct, score, feedback, difficulty, createdAt]
+      required: [id, pageNumber, question, answer, correct, score, feedback, createdAt]
 
     QuizReport:
       type: object

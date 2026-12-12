@@ -15,6 +15,15 @@ public interface SpeechToTextProvider {
     boolean isConfigured();
 
     /**
+     * Configured <em>and</em> currently usable — e.g. the API key hasn't been
+     * rejected. Capabilities report this, so a dead key means browser voice
+     * instead of a cloud call that fails on every turn.
+     */
+    default boolean isAvailable() {
+        return isConfigured();
+    }
+
+    /**
      * @param audio       raw audio bytes as uploaded by the browser (typically webm/opus from MediaRecorder)
      * @param contentType the browser-reported MIME type, or {@code null}
      * @param language    the session language ({@code en} / {@code es} / {@code fr}) — drives recognition locale

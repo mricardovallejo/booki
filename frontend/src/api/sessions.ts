@@ -1,8 +1,6 @@
 import api from './client';
 import { ENDPOINTS } from '../config/endpoints';
 import type {
-  CapabilityHint,
-  Difficulty,
   Message,
   PageMode,
   QuizAnswerResult,
@@ -13,7 +11,8 @@ import type {
   SessionContext,
   SessionLanguage,
   SessionNotification,
-  SessionProgress
+  SessionProgress,
+  SkillKey
 } from '../types';
 
 export interface CreateSessionRequest {
@@ -21,9 +20,8 @@ export interface CreateSessionRequest {
   title: string;
   /** Just where the reader opens — optional, defaults to page 1. Not a locked range. */
   startPage?: number;
-  aiProfileId?: number;
-  readerProfileId?: number;
-  difficulty: Difficulty;
+  /** Omit to use the account's default agent (BooKI unless the user picked another). */
+  agentId?: number;
   language: SessionLanguage;
 }
 
@@ -42,14 +40,14 @@ export const sendMessage = (
   id: number,
   message: string,
   inputType: 'TEXT' | 'VOICE' = 'TEXT',
-  capabilityHint: CapabilityHint | undefined,
+  skill: SkillKey | undefined,
   pageRange: { start: number; end: number; mode?: PageMode }
 ) =>
   api
     .post<Message>(ENDPOINTS.sessions.messages(id), {
       message,
       inputType,
-      capabilityHint,
+      skill,
       pageStart: pageRange.start,
       pageEnd: pageRange.end,
       pageMode: pageRange.mode
@@ -57,7 +55,6 @@ export const sendMessage = (
     .then((r) => r.data);
 
 export interface GenerateQuizRequest {
-  difficulty: Difficulty;
   questionCount: number;
   startPage: number;
   endPage: number;
@@ -71,7 +68,6 @@ export interface SubmitQuizAnswerRequest {
   pageNumber: number;
   question: string;
   answer: string;
-  difficulty: Difficulty;
   quizRequestId?: number;
 }
 

@@ -2,9 +2,7 @@ const { PDFDocument, rgb, StandardFonts } = require('pdf-lib');
 const fs = require('fs');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
-const { buildFactoryAiProfiles, seedUserAiProfiles, CAPABILITIES } = require('./aiProfiles');
-const { FACTORY_READER, LANGUAGE_SUPPORT_READER } = require('./readerProfiles');
-const { seedAppProfileForUser } = require('./appProfile');
+const { bookiAgent, snapshotAgent, AGENT_TEMPLATE, parseFrontmatter } = require('./agents');
 
 const UPLOADS_DIR = path.join(__dirname, '..', 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
@@ -18,62 +16,29 @@ let users = [
     passwordHash: 'password', // plain text for demo only
     name: 'Demo User',
     createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24 * 30).toISOString(),
-    // Account-wide — not per tutor profile.
-    enabledCapabilities: [...CAPABILITIES]
+    // The agent new sessions start with; null = BooKI.
+    defaultAgentId: null
   }
 ];
 
-// Hidden originals (userId null) + one editable set of copies per user.
-const factoryTemplates = buildFactoryAiProfiles();
-let aiProfiles = [...factoryTemplates];
+// BooKI (system, read-only) + every user's own agents.
+let agents = [bookiAgent()];
 
-// Reader profiles: who is reading, per study context. Every list starts with the
-// read-only shipped readers; users duplicate one into their own.
-let readerProfiles = [{ ...FACTORY_READER }, { ...LANGUAGE_SUPPORT_READER }];
-
-function nextReaderProfileId() {
-  return readerProfiles.length ? Math.max(...readerProfiles.map((r) => r.id)) + 1 : 1;
-}
-
-/** Give a user their own copy of every AI template. */
-function seedProfilesForUser(userId) {
-  const nextId = aiProfiles.length ? Math.max(...aiProfiles.map((p) => p.id)) + 1 : 1;
-  const copies = seedUserAiProfiles(factoryTemplates, userId, nextId);
-  aiProfiles.push(...copies);
-  return { copies };
-}
-
-// The account-wide App Profile (difficulty rubrics, function prompts, capability
-// routing) — not per AI Profile. Every user gets their own editable set, seeded
-// from the shared defaults.
-let appProfileSlots = [];
-
-function seedAppProfile(userId) {
-  const nextId = appProfileSlots.length ? Math.max(...appProfileSlots.map((r) => r.id)) + 1 : 1;
-  const rows = seedAppProfileForUser(userId, nextId);
-  appProfileSlots.push(...rows);
-  return rows;
-}
-
-// Demo user: the AI template copies + one custom reader profile. Its seed sessions
-// (below) pick a reader profile each.
-let demoExamPrepReaderId = null;
+// Demo user: one agent of their own, written from the template.
 (() => {
-  seedProfilesForUser(1);
-  seedAppProfile(1);
-  const examPrep = {
-    id: nextReaderProfileId(),
+  const content = AGENT_TEMPLATE.replace('name: My teacher', 'name: Exam coach')
+    .replace('fixed-skills: [explain]', 'fixed-skills: [explain, quiz]')
+    .replace('(e.g. patient, funny, strict)', 'Direct and encouraging.')
+    .replace('(e.g. a 12-year-old reading in a second language)', 'Studying for a certification exam, fairly new to the topic.');
+  agents.push({
+    id: 1,
     userId: 1,
-    name: 'Exam prep',
-    isDefault: false,
-    readOnly: false,
-    readerLevel: 'intermediate',
-    context:
-      'Studying for a certification exam, fairly new to the topic. Prefers short answers with one concrete example and little jargon.',
+    name: 'Exam coach',
+    system: false,
+    content,
+    fixedSkills: parseFrontmatter(content).fixedSkills,
     updatedAt: new Date().toISOString()
-  };
-  readerProfiles.push(examPrep);
-  demoExamPrepReaderId = examPrep.id;
+  });
 })();
 
 let documents = [];
@@ -205,8 +170,8 @@ async function seedData() {
   );
 
   sessions.push(
-    { id: 1, userId, documentId: 1, title: 'Introduction to Physics.pdf (pp. 1-2)', startPage: 1, endPage: 2, currentPage: 1, difficulty: 'easy', aiProfileId: 5, readerProfileId: demoExamPrepReaderId, language: 'en', createdAt: nowIso() },
-    { id: 2, userId, documentId: 2, title: 'History of Rome.pdf (pp. 1-4)', startPage: 1, endPage: 4, currentPage: 1, difficulty: 'medium', aiProfileId: 6, readerProfileId: null, language: 'en', createdAt: nowIso() }
+    { id: 1, userId, documentId: 1, title: 'Introduction to Physics.pdf (pp. 1-2)', startPage: 1, endPage: 2, currentPage: 1, agent: snapshotAgent(agents[1]), language: 'en', createdAt: nowIso() },
+    { id: 2, userId, documentId: 2, title: 'History of Rome.pdf (pp. 1-4)', startPage: 1, endPage: 4, currentPage: 1, agent: snapshotAgent(agents[0]), language: 'en', createdAt: nowIso() }
   );
 
   messages.push(
@@ -220,12 +185,7 @@ async function seedData() {
 module.exports = {
   UPLOADS_DIR,
   users,
-  aiProfiles,
-  readerProfiles,
-  factoryTemplates,
-  seedProfilesForUser,
-  appProfileSlots,
-  seedAppProfile,
+  agents,
   documents,
   documentPages,
   sessions,

@@ -6,13 +6,17 @@ import { useChat } from '../hooks/useChat';
 import { useSession } from '../hooks/useSession';
 import { useSummary } from '../hooks/useSummary';
 import { useActivityRange } from '../context/ActivityRangeContext';
-import { useVoice } from '../hooks/useVoice';
+import { browserCanSpeak, speakWithBrowser, stopBrowserSpeech, useVoice } from '../hooks/useVoice';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 import { getVoiceCapabilities, type VoiceCapabilities } from '../api/voice';
 import VoiceButton from './VoiceButton';
 import AudioReplyToggle from './AudioReplyToggle';
 import SummaryModal from './SummaryModal';
-import type { CapabilityHint, SessionLanguage } from '../types';
+import { useSkills } from '../hooks/useSkills';
+import { downloadReportFile, saveSummaryAsPdf } from '../api/reports';
+import { triggerDownload } from '../hooks/useSessionReports';
+import { getErrorMessage } from '../lib/errors';
+import type { Message, Skill, SkillKey, SessionLanguage } from '../types';
 
 // Un-opinionated markdown (react-markdown emits bare <strong>/<ul>/<h1>, no
 // Tailwind styling of its own) — these classes give it a look at home inside
@@ -32,12 +36,12 @@ const MARKDOWN_CLASSES =
   '[&_th]:border [&_th]:border-white/15 [&_th]:bg-white/5 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold ' +
   '[&_td]:border [&_td]:border-white/15 [&_td]:px-2 [&_td]:py-1 [&_td]:align-top';
 
-// Quick actions are shortcuts for conversational intentions, not a separate
-// system: each one posts a natural-language message (localized to the session
-// language) plus a capabilityHint on the SAME POST /messages endpoint, so the
-// transcript reads naturally and the backend runs that capability directly.
+// Quick actions and slash commands are two ways to ask for a skill: each one
+// posts a natural-language message (localized to the session language) plus a
+// `skill` on the SAME POST /messages endpoint, so the transcript reads
+// naturally and the agent runs that skill directly.
 interface QuickAction {
-  hint: CapabilityHint;
+  hint: SkillKey;
   label: Record<SessionLanguage, string>;
   text: Record<SessionLanguage, string>;
 }
@@ -80,6 +84,18 @@ const QUICK_ACTIONS: QuickAction[] = [
     }
   }
 ];
+
+/**
+ * `/resumen las causas` → { skill, rest: 'las causas' }. Matches the skill's own
+ * command or `/<key>` (e.g. `/summary`), case-insensitively. null = plain message.
+ */
+function parseCommand(input: string, skills: Skill[]): { skill: Skill; rest: string } | null {
+  const match = /^\/(\S+)\s*([\s\S]*)$/.exec(input.trim());
+  if (!match) return null;
+  const word = `/${match[1].toLowerCase()}`;
+  const skill = skills.find((s) => s.command.toLowerCase() === word || `/${s.key}` === word);
+  return skill ? { skill, rest: match[2].trim() } : null;
+}
 
 interface Props {
   sessionId: number;
@@ -156,6 +172,23 @@ function PlainMarkdown({ text }: { text: string }) {
 export default function ChatPanel({ sessionId, onActivity }: Props) {
   const { messages, sending, error, send, sendVoice, refresh } = useChat(sessionId, onActivity);
   const summary = useSummary(sessionId, refresh);
+
+  // "Save as PDF" on a summary already in the chat: rendered from the saved
+  // text, so no new summary is generated (and no model call is paid).
+  const [savingPdfId, setSavingPdfId] = useState<number | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const onSaveAsPdf = async (m: Message) => {
+    setSavingPdfId(m.id);
+    setPdfError(null);
+    try {
+      const report = await saveSummaryAsPdf(sessionId, m.id);
+      triggerDownload(await downloadReportFile(report.id), `booki-summary-${report.id}.pdf`);
+    } catch (err) {
+      setPdfError(getErrorMessage(err, 'Could not save the summary as a PDF.'));
+    } finally {
+      setSavingPdfId(null);
+    }
+  };
   const busy = sending || summary.generating;
   const { session } = useSession(sessionId);
   const { range, pinned } = useActivityRange();
@@ -168,9 +201,11 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   const rangeTooSmall = range != null && !pinned && range.end - range.start + 1 < 2;
   const canSend = rangeReady && !rangeTooSmall;
   const lang: SessionLanguage = session?.language ?? 'en';
-  const enabledCapabilities = session?.enabledCapabilities ?? ['quiz', 'summary', 'explain', 'mnemonic'];
-  const quickActions = QUICK_ACTIONS.filter((a) => enabledCapabilities.includes(a.hint));
-  const summaryEnabled = enabledCapabilities.includes('summary');
+  const sessionSkills: SkillKey[] = session?.skills ?? ['quiz', 'summary', 'explain', 'mnemonic'];
+  const quickActions = QUICK_ACTIONS.filter((a) => sessionSkills.includes(a.hint));
+  const summaryEnabled = sessionSkills.includes('summary');
+  const { skills: allSkills } = useSkills();
+  const commandSkills = allSkills.filter((sk) => sessionSkills.includes(sk.key));
   const [text, setText] = useState('');
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -194,7 +229,10 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   // Stop any spoken reply still playing when the panel unmounts (tab switch,
   // leaving the session) so audio never outlives the screen that started it.
   useEffect(() => {
-    return () => replyAudioRef.current?.pause();
+    return () => {
+      replyAudioRef.current?.pause();
+      stopBrowserSpeech();
+    };
   }, []);
 
   // Cloud path when the browser can record AND the backend has an STT provider;
@@ -202,6 +240,9 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   const cloudVoice = recorder.supported && !!voiceCaps?.stt;
   const voiceSupported = cloudVoice || fallbackVoice.supported;
   const voiceActive = recorder.recording || fallbackVoice.listening;
+  // Spoken replies: the cloud voice when the backend has working TTS, otherwise
+  // the browser's own (no key, or a key the provider rejected).
+  const canSpeakReplies = (cloudVoice && !!voiceCaps?.tts) || browserCanSpeak;
 
   const playReply = (audioBase64: string, contentType: string | null) => {
     // Never let two replies overlap: cut the previous clip before starting one.
@@ -219,7 +260,18 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
         const clip = await recorder.stop();
         if (clip) {
           const result = await sendVoice(clip, range, undefined, wantsAudioReply);
-          if (result?.audioBase64) playReply(result.audioBase64, result.audioContentType);
+          if (result?.audioBase64) {
+            playReply(result.audioBase64, result.audioContentType);
+          } else if (result && wantsAudioReply) {
+            // Cloud heard us but couldn't speak (TTS off or its key rejected).
+            speakWithBrowser(result.botMessage.message, lang);
+          } else if (!result) {
+            // The cloud turn failed — maybe the key was just rejected. Ask again
+            // so the next press uses the browser's recognizer instead.
+            getVoiceCapabilities()
+              .then(setVoiceCaps)
+              .catch(() => undefined);
+          }
         } else {
           setVoiceError("BooKI didn't catch any audio. Try again.");
         }
@@ -237,8 +289,10 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
       return;
     }
     const transcript = await fallbackVoice.start();
-    if (transcript) await send(transcript, range, 'VOICE');
-    else setVoiceError("BooKI couldn't hear you. Check your microphone and try again.");
+    if (transcript) {
+      const reply = await send(transcript, range, 'VOICE');
+      if (reply && wantsAudioReply) speakWithBrowser(reply.message, lang);
+    } else setVoiceError("BooKI couldn't hear you. Check your microphone and try again.");
   };
 
   // Every activity — quick action, chat, voice — runs on the one shared
@@ -255,11 +309,31 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, summary.generating]);
 
+  // Typing "/" opens the command list; it narrows as the reader keeps typing
+  // and closes once there's a space (the command is chosen).
+  const commandQuery = /^\/\S*$/.test(text) ? text.toLowerCase() : null;
+  const commandMatches =
+    commandQuery === null
+      ? []
+      : commandSkills.filter(
+          (sk) => sk.command.toLowerCase().startsWith(commandQuery) || `/${sk.key}`.startsWith(commandQuery)
+        );
+
   const onSend = async () => {
     if (!range) return;
     const value = text;
-    setText('');
     setVoiceError(null);
+    const command = parseCommand(value, commandSkills);
+    if (value.trim().startsWith('/') && !command) {
+      setVoiceError(`Unknown command. Try: ${commandSkills.map((sk) => sk.command).join(', ')}`);
+      return;
+    }
+    setText('');
+    if (command) {
+      const fallback = QUICK_ACTIONS.find((a) => a.hint === command.skill.key)?.text[lang] ?? command.skill.name;
+      await send(command.rest || fallback, range, 'TEXT', command.skill.key);
+      return;
+    }
     await send(value, range, 'TEXT');
   };
 
@@ -309,8 +383,19 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
               ) : (
                 <p>{m.message}</p>
               )}
-              <span className="mt-2 block text-[10px] opacity-60">
-                {m.inputType === 'VOICE' ? 'Voice' : 'Text'}
+              <span className="mt-2 flex items-center gap-3 text-[10px]">
+                <span className="opacity-60">{m.inputType === 'VOICE' ? 'Voice' : 'Text'}</span>
+                {m.speaker === 'BOOKI' && m.skill === 'summary' && (
+                  <button
+                    type="button"
+                    onClick={() => onSaveAsPdf(m)}
+                    disabled={savingPdfId !== null}
+                    className="rounded-full bg-white/10 px-2 py-0.5 font-semibold text-white/80 transition hover:bg-white/20 disabled:opacity-50"
+                    title="Save this summary as a PDF"
+                  >
+                    {savingPdfId === m.id ? 'Saving…' : 'Save as PDF'}
+                  </button>
+                )}
               </span>
             </div>
           </div>
@@ -334,6 +419,7 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
       <div className="border-t border-white/10 p-4">
         {error && <p className="mb-2 text-xs text-rose-400">{error}</p>}
         {summary.error && <p className="mb-2 text-xs text-rose-400">{summary.error}</p>}
+        {pdfError && <p className="mb-2 text-xs text-rose-400">{pdfError}</p>}
         {summary.cutOff && (
           <p className="mb-2 text-xs text-amber-400">
             This summary is incomplete: it was cut off before the end. Choose fewer pages for a complete one.
@@ -377,6 +463,22 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
             ))}
           </div>
         )}
+        {commandMatches.length > 0 && (
+          <ul className="mb-2 overflow-hidden rounded-xl border border-white/10 bg-booki-surface">
+            {commandMatches.map((sk) => (
+              <li key={sk.key}>
+                <button
+                  type="button"
+                  onClick={() => setText(`${sk.command} `)}
+                  className="flex w-full items-baseline gap-2 px-3 py-2 text-left text-xs transition hover:bg-white/5"
+                >
+                  <span className="font-semibold text-booki-accent">{sk.command}</span>
+                  <span className="truncate text-white/60">{sk.description}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex items-center gap-3 rounded-2xl bg-booki-card px-3 py-2">
           <VoiceButton
             supported={voiceSupported}
@@ -385,15 +487,23 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
             onPress={onVoicePress}
             size="sm"
           />
-          {cloudVoice && (
+          {voiceSupported && canSpeakReplies && (
             <AudioReplyToggle enabled={wantsAudioReply} onToggle={() => setWantsAudioReply((v) => !v)} />
           )}
           <input
             type="text"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onSend()}
-            placeholder="Write to BooKI…"
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return;
+              // Enter on a half-typed command with one match completes it instead of sending.
+              if (commandMatches.length === 1 && text.toLowerCase() !== commandMatches[0].command.toLowerCase()) {
+                setText(`${commandMatches[0].command} `);
+                return;
+              }
+              onSend();
+            }}
+            placeholder="Write to BooKI… (type / for skills)"
             disabled={busy || !canSend}
             className="flex-1 bg-transparent py-2 text-sm text-white placeholder-white/40 outline-none"
           />

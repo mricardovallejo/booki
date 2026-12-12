@@ -36,11 +36,19 @@ import java.util.concurrent.atomic.AtomicReference;
 @RequiredArgsConstructor
 public class ActivityContentService {
 
+    /** Seed for the slice's trailer /ID: any fixed value keeps the bytes stable for prompt caching. */
+    static final long STABLE_DOCUMENT_ID = 0L;
+
     private final StorageAdapter storage;
 
     public ActivityContent resolve(Document document, AiProvider provider, int startPage, int endPage) {
+        return resolve(document, provider.supportsDocuments(), startPage, endPage);
+    }
+
+    /** Same, for the agent conversation, where the caller knows whether its provider reads PDFs. */
+    public ActivityContent resolve(Document document, boolean readsPdf, int startPage, int endPage) {
         byte[] fullPdf = readBytes(storage.get(document.getFilePath()));
-        if (provider.supportsDocuments()) {
+        if (readsPdf) {
             byte[] slice = PdfImageShrinker.shrink(slicePdf(fullPdf, startPage, endPage));
             return new ActivityContent.DocumentReference(slice, startPage, endPage);
         }
@@ -177,6 +185,10 @@ public class ActivityContentService {
                 for (int i = startPage; i <= end; i++) {
                     sliced.importPage(source.getPage(i - 1));
                 }
+                // PDFBox seeds the trailer /ID with the clock, so every turn's slice had
+                // different bytes and Claude's prompt cache missed from the PDF onward.
+                // A fixed seed makes the same pages produce the same bytes (ADR-035).
+                sliced.setDocumentId(STABLE_DOCUMENT_ID);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 sliced.save(out);
                 return out.toByteArray();

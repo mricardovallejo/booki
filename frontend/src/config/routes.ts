@@ -5,8 +5,9 @@ export const ROUTES = {
   home: '/',
   library: '/#library',
   tags: '/#tags',
-  aiProfiles: '/ai-profiles',
-  aiProfile: (id: number | string) => `/ai-profiles/${id}`,
+  agents: '/agents',
+  agent: (id: number | string) => `/agents/${id}`,
+  skills: '/agents?tab=skills',
   profile: '/profile',
   session: (sessionId: number | string) => `/sessions/${sessionId}`
 } as const;

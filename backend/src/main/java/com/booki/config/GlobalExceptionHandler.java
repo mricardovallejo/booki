@@ -70,6 +70,14 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(error(ex.getMessage()));
     }
 
+    /** Ownership refusals from services (e.g. editing the system agent) — 403, not a 500. */
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<Map<String, String>> handleAccessDenied(
+            org.springframework.security.access.AccessDeniedException ex) {
+        log.warn("Forbidden: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(error(ex.getMessage()));
+    }
+
     @ExceptionHandler(org.springframework.security.authentication.BadCredentialsException.class)
     public ResponseEntity<Map<String, String>> handleBadCredentials(
             org.springframework.security.authentication.BadCredentialsException ex) {

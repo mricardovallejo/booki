@@ -75,12 +75,11 @@ export default function ProfilePage() {
           How you like to learn
         </h3>
         <p className="mt-2 text-sm text-white/70">
-          Your goal, level, and learning preferences live in{' '}
-          <Link to={ROUTES.aiProfiles} className="font-semibold text-booki-accent">
-            Reading setup
+          Who is reading, your level, and how you like to learn go in an{' '}
+          <Link to={ROUTES.agents} className="font-semibold text-booki-accent">
+            agent
           </Link>{' '}
-          as a <span className="font-semibold text-white">reader profile</span>, so you can keep a
-          different one per subject you study.
+          you write yourself, so you can keep a different teacher per subject you study.
         </p>
       </Card>
     </div>

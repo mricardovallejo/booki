@@ -1,18 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { generateQuiz, getQuizReport, submitQuizAnswer } from '../api/sessions';
 import { getErrorMessage } from '../lib/errors';
-import type { Difficulty, QuizAnswerResult, QuizConfig, QuizQuestion, QuizReport, Session } from '../types';
+import type { QuizAnswerResult, QuizConfig, QuizQuestion, QuizReport } from '../types';
 
 export interface QuizConfigInput {
-  difficulty: Difficulty;
   questionCount: number;
   startPage: number;
   endPage: number;
 }
 
-export function useQuiz(sessionId: number, session: Session | null, onActivity?: () => void) {
+export function useQuiz(sessionId: number, onActivity?: () => void) {
   const [config, setConfig] = useState<QuizConfigInput>({
-    difficulty: 'medium',
     questionCount: 3,
     startPage: 1,
     endPage: 1
@@ -24,12 +22,6 @@ export function useQuiz(sessionId: number, session: Session | null, onActivity?:
   const [grading, setGrading] = useState<number | null>(null);
   const [report, setReport] = useState<QuizReport | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (session) {
-      setConfig((prev) => ({ ...prev, difficulty: session.difficulty }));
-    }
-  }, [session]);
 
   const loadReport = useCallback(
     () =>
@@ -70,7 +62,6 @@ export function useQuiz(sessionId: number, session: Session | null, onActivity?:
           pageNumber: question.pageNumber,
           question: question.question,
           answer,
-          difficulty: activeConfig?.difficulty || config.difficulty,
           quizRequestId: activeConfig?.quizRequestId
         });
         setResults((prev) => ({ ...prev, [question.id]: result }));
@@ -84,7 +75,7 @@ export function useQuiz(sessionId: number, session: Session | null, onActivity?:
         setGrading(null);
       }
     },
-    [sessionId, activeConfig, config, onActivity, loadReport]
+    [sessionId, activeConfig, onActivity, loadReport]
   );
 
   return {

@@ -3,6 +3,7 @@ package com.booki.service;
 import com.booki.ai.ActivityContent;
 import com.booki.domain.Session;
 import com.booki.dto.GenerateSummaryRequest;
+import com.booki.dto.SaveSummaryPdfRequest;
 import com.booki.dto.SendReportRequest;
 import com.booki.dto.SentReportResponse;
 import org.springframework.core.io.Resource;
@@ -13,10 +14,8 @@ public interface ReportService {
     List<SentReportResponse> listReports(Long userId, Long sessionId);
     SentReportResponse sendProgressReport(Long userId, Long sessionId, SendReportRequest request);
     SentReportResponse sendQuizReport(Long userId, Long sessionId, SendReportRequest request);
-    Object generateSummary(Long userId, Long sessionId, GenerateSummaryRequest request);
-
     /**
-     * {@link #generateSummary} written as it is generated. Invalid input throws
+     * A summary, written as it is generated. Invalid input throws
      * before {@link SummaryStreamListener#onStart}; after that, every outcome
      * goes to the listener.
      */
@@ -28,11 +27,8 @@ public interface ReportService {
     Resource downloadReportFile(Long userId, Long reportId);
 
     /**
-     * The AI summary text for a session — the resolved page content plus the
-     * discussion so far, on the shared three-layer prompt. A null
-     * {@code lengthPages} lets coverage decide the length. Shared by the
-     * {@code POST /summary} endpoint and the conversational summary capability;
-     * the caller decides whether to persist it, wrap it in a PDF, or both.
+     * Saves a summary message already in this session's chat as a PDF report —
+     * no model call. Only BooKI messages that ran the summary skill qualify.
      */
-    String generateSummaryText(Session session, Integer lengthPages, String customPrompt, ActivityContent content);
+    SentReportResponse saveSummaryAsPdf(Long userId, Long sessionId, Long messageId, SaveSummaryPdfRequest request);
 }

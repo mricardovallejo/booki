@@ -65,6 +65,17 @@ class PdfImageShrinkerTest {
     }
 
     @Test
+    void shrinkingTheSamePagesTwiceGivesIdenticalBytes() throws IOException {
+        byte[] original = pdfWithImage(1700, 2200);
+
+        byte[] first = PdfImageShrinker.shrink(original);
+        byte[] second = PdfImageShrinker.shrink(original);
+
+        // Part of the prompt-cache prefix: any byte difference is a cache miss.
+        assertThat(first).isNotSameAs(original).isEqualTo(second);
+    }
+
+    @Test
     void aSmallImageIsLeftAlone() throws IOException {
         byte[] original = pdfWithImage(400, 300);
 

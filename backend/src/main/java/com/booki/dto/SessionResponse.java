@@ -13,12 +13,12 @@ public class SessionResponse {
     private Integer startPage;
     private Integer endPage;
     private Integer currentPage;
-    private String difficulty;
-    private Long aiProfileId;
-    private Long readerProfileId;
+    /** The snapshotted agent (BooKI's id is 0). */
+    private Long agentId;
+    private String agentName;
 
-    /** Resolved from the session's AI Profile — drives which quick-action buttons show. */
-    private List<String> enabledCapabilities;
+    /** Skills available in this session — drives the quick actions and slash commands. */
+    private List<String> skills;
 
     private String language;
 

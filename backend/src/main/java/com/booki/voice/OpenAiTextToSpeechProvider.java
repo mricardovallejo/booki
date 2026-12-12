@@ -27,14 +27,17 @@ public class OpenAiTextToSpeechProvider implements TextToSpeechProvider {
     private final String voice;
     private final int maxInputChars;
     private final boolean configured;
+    private final OpenAiVoiceCredentials credentials;
 
     public OpenAiTextToSpeechProvider(
             @Value("${booki.voice.openai.api-key:}") String apiKey,
             @Value("${booki.voice.openai.base-url:https://api.openai.com/v1}") String baseUrl,
             @Value("${booki.voice.openai.tts-model:gpt-4o-mini-tts}") String model,
             @Value("${booki.voice.openai.tts-voice:alloy}") String voice,
-            @Value("${booki.voice.openai.tts-max-input-chars:1200}") int maxInputChars) {
+            @Value("${booki.voice.openai.tts-max-input-chars:1200}") int maxInputChars,
+            OpenAiVoiceCredentials credentials) {
         this.configured = apiKey != null && !apiKey.isBlank();
+        this.credentials = credentials;
         this.model = model;
         this.provider = URI.create(baseUrl).getHost();
         this.voice = voice;
@@ -55,6 +58,11 @@ public class OpenAiTextToSpeechProvider implements TextToSpeechProvider {
     @Override
     public boolean isConfigured() {
         return configured;
+    }
+
+    @Override
+    public boolean isAvailable() {
+        return configured && credentials.isUsable();
     }
 
     @Override
@@ -95,6 +103,7 @@ public class OpenAiTextToSpeechProvider implements TextToSpeechProvider {
             log.error("TTS call failed provider={} model={} voice={} durationMs={} cause={}",
                     provider, model, voice, System.currentTimeMillis() - startedAt,
                     OutboundHttp.describeFailure(e), e);
+            credentials.recordFailure(e);
             throw new VoiceProviderException("tts", e);
         }
     }

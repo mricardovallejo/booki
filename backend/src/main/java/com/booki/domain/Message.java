@@ -34,6 +34,11 @@ public class Message {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String message;
 
+    /** The skill this turn ran (requested or loaded by the agent), if any — ADR-035. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private SkillKey skill;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false, name = "created_at")
     private Instant createdAt;

@@ -68,13 +68,15 @@ class VoiceIT extends IntegrationTestBase {
     }
 
     @Test
-    void voiceTurnSupportsCapabilityHints() {
+    void voiceTurnCarriesTheRequestedSkill() {
         AuthData user = register(uniqueEmail("voice-hint"));
         Long sessionId = createSession(user, uploadThreePageDocument(user), 1, 3);
 
         ResponseEntity<VoiceTurnResponse> response = postVoice(user, sessionId, "fake-audio".getBytes(), "audio.webm", "summary", true);
 
-        assertThat(response.getBody().botMessage().getMessage()).isEqualTo("Summary of the pages.");
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(fakeAi.calls().getLast().userMessage())
+                .startsWith("fake transcript").contains("Use your Summary skill");
     }
 
     @Test
@@ -102,24 +104,24 @@ class VoiceIT extends IntegrationTestBase {
     }
 
     private ResponseEntity<VoiceTurnResponse> postVoice(AuthData user, Long sessionId, byte[] audio, String filename,
-                                                        String capabilityHint, boolean wantsAudioReply) {
-        return rest.exchange(voiceUrl(sessionId, capabilityHint, wantsAudioReply), HttpMethod.POST,
+                                                        String skill, boolean wantsAudioReply) {
+        return rest.exchange(voiceUrl(sessionId, skill, wantsAudioReply), HttpMethod.POST,
                 new HttpEntity<>(audioMultipart(audio, filename), auth(user.token())), VoiceTurnResponse.class);
     }
 
     private ResponseEntity<Map<String, String>> postVoice(AuthData user, Long sessionId, byte[] audio, String filename,
-                                                          String capabilityHint, boolean wantsAudioReply,
+                                                          String skill, boolean wantsAudioReply,
                                                           ParameterizedTypeReference<Map<String, String>> type) {
-        return rest.exchange(voiceUrl(sessionId, capabilityHint, wantsAudioReply), HttpMethod.POST,
+        return rest.exchange(voiceUrl(sessionId, skill, wantsAudioReply), HttpMethod.POST,
                 new HttpEntity<>(audioMultipart(audio, filename), auth(user.token())), type);
     }
 
-    private String voiceUrl(Long sessionId, String capabilityHint, boolean wantsAudioReply) {
+    private String voiceUrl(Long sessionId, String skill, boolean wantsAudioReply) {
         StringBuilder url = new StringBuilder("/api/sessions/").append(sessionId)
                 .append("/voice?wantsAudioReply=").append(wantsAudioReply)
                 .append("&pageStart=1&pageEnd=3");
-        if (capabilityHint != null) {
-            url.append("&capabilityHint=").append(capabilityHint);
+        if (skill != null) {
+            url.append("&skill=").append(skill);
         }
         return url.toString();
     }

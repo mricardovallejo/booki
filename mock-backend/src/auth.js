@@ -1,5 +1,4 @@
-const { users, nowIso, seedProfilesForUser, seedAppProfile } = require('./data');
-const { CAPABILITIES } = require('./aiProfiles');
+const { users, nowIso } = require('./data');
 
 const JWT_SECRET = 'mock-secret-do-not-use-in-production';
 
@@ -33,11 +32,9 @@ function register(email, password, name) {
     passwordHash: password,
     name: name || email.split('@')[0],
     createdAt: nowIso(),
-    enabledCapabilities: [...CAPABILITIES]
+    defaultAgentId: null
   };
   users.push(user);
-  seedProfilesForUser(user.id);
-  seedAppProfile(user.id);
   return { token: generateToken(user.email, user.id), user: toUserResponse(user) };
 }
 
@@ -56,7 +53,6 @@ function toUserResponse(user) {
     email: user.email,
     name: user.name,
     createdAt: user.createdAt,
-    enabledCapabilities: user.enabledCapabilities ?? [...CAPABILITIES],
     defaultReportEmail,
     effectiveReportEmail: defaultReportEmail
   };

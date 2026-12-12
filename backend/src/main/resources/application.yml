@@ -82,10 +82,6 @@ booki:
       # separated by "," or ";". Whoever reads these inboxes can take over any
       # account, so keep it to the app's owner. Blank = none. See ADR-033.
       allowed-recipients: ${PASSWORD_RESET_ALLOWED_RECIPIENTS:}
-  prompts:
-    # Version-controlled content lives outside Java. Override only to test an
-    # alternative catalog; prompts themselves do not belong in environment vars.
-    catalog: ${BOOKI_PROMPT_CATALOG:classpath:prompts/catalog.yml}
   welcome-document:
     # Add the bundled "how to use BooKI" guide (welcome/booki-guide.pdf) to every
     # new account's library on sign-up. Set false to skip it.
@@ -122,9 +118,6 @@ booki:
   conversation:
     # How many of the most recent messages are replayed to the model as context.
     history-window: ${CONVERSATION_HISTORY_WINDOW:20}
-    # Upper bound on the session page-range text sent with a turn, so a very wide
-    # range cannot produce an unbounded LLM request.
-    max-context-chars: ${CONVERSATION_MAX_CONTEXT_CHARS:24000}
   voice:
     # Reject oversized audio uploads before they reach the STT provider (10 MB).
     max-audio-bytes: ${VOICE_MAX_AUDIO_BYTES:10485760}

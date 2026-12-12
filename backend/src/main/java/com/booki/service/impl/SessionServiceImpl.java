@@ -5,8 +5,13 @@ import com.booki.ai.PageRangeResolver;
 import com.booki.conversation.ConversationEngine;
 import com.booki.conversation.ConversationRequest;
 import com.booki.conversation.ConversationResult;
-import com.booki.domain.AiProfile;
-import com.booki.domain.Capability;
+import com.booki.agent.AgentMarkdown;
+import com.booki.agent.SkillCatalog;
+import com.booki.agent.SystemAgents;
+import com.booki.domain.AgentSnapshot;
+import com.booki.domain.SkillKey;
+import com.booki.dto.SkillResponse;
+import com.booki.service.AgentService;
 import com.booki.domain.Document;
 import com.booki.domain.Message;
 import com.booki.domain.PageMode;
@@ -18,12 +23,10 @@ import com.booki.dto.SessionNotificationResponse;
 import com.booki.dto.SessionProgressResponse;
 import com.booki.dto.SessionRequest;
 import com.booki.dto.SessionResponse;
-import com.booki.prompt.PromptAssembler;
-import com.booki.repository.AiProfileRepository;
+import com.booki.agent.Languages;
 import com.booki.repository.DocumentRepository;
 import com.booki.repository.MessageRepository;
 import com.booki.repository.SessionRepository;
-import com.booki.service.ReaderProfileService;
 import com.booki.service.SessionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -32,7 +35,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -41,15 +43,13 @@ public class SessionServiceImpl implements SessionService {
     private final SessionRepository sessionRepository;
     private final MessageRepository messageRepository;
     private final DocumentRepository documentRepository;
-    private final AiProfileRepository aiProfileRepository;
     private final AiProviderRegistry aiProviderRegistry;
-    private final PromptAssembler promptAssembler;
     private final SessionProgressCalculator progressCalculator;
     private final ConversationEngine conversationEngine;
-    private final ReaderProfileService readerProfileService;
     private final PageRangeResolver pageRangeResolver;
+    private final AgentService agentService;
+    private final SkillCatalog skillCatalog;
 
-    private static final Set<String> DIFFICULTIES = Set.of("easy", "medium", "hard");
 
     private static final Map<String, Map<String, String>> NOTIF_TEXT = Map.of(
             "en", Map.of(
@@ -98,26 +98,12 @@ public class SessionServiceImpl implements SessionService {
         session.setStartPage(range.start());
         session.setEndPage(range.end());
         session.setCurrentPage(range.start());
-        session.setDifficulty(resolveDifficulty(request.getDifficulty()));
-        session.setLanguage(promptAssembler.resolveLanguage(request.getLanguage()));
+        session.setLanguage(Languages.resolve(request.getLanguage()));
         session.setAiProvider(request.getAiProvider());
-        session.setAiProfile(resolveAiProfile(userId, request.getAiProfileId()));
-        session.setReaderProfile(readerProfileService.forNewSession(userId, request.getReaderProfileId()));
+        session.setAgent(agentService.snapshotForNewSession(userId, request.getAgentId()));
 
         sessionRepository.save(session);
         return toResponse(session);
-    }
-
-    /** The requested profile if it's the user's, otherwise their default, otherwise their first. */
-    private AiProfile resolveAiProfile(Long userId, Long requestedId) {
-        if (requestedId != null) {
-            AiProfile requested = aiProfileRepository.findByIdAndUserId(requestedId, userId).orElse(null);
-            if (requested != null) {
-                return requested;
-            }
-        }
-        return aiProfileRepository.findFirstByUserIdAndDefaultProfileTrueOrderByIdAsc(userId)
-                .orElseGet(() -> aiProfileRepository.findByUserIdOrderByIdAsc(userId).stream().findFirst().orElse(null));
     }
 
     @Override
@@ -130,7 +116,17 @@ public class SessionServiceImpl implements SessionService {
     @Transactional(readOnly = true)
     public SessionContextResponse getContext(Long userId, Long sessionId) {
         Session session = findOwned(userId, sessionId);
-        return promptAssembler.describe(session);
+        AgentSnapshot agent = agentService.effectiveSnapshot(session);
+        List<SkillKey> fixed = AgentMarkdown.skillsFromColumn(agent.getFixedSkills());
+        return new SessionContextResponse(
+                agentIdOf(agent),
+                agent.getName(),
+                agent.isSystem(),
+                agent.getSnapshotAt(),
+                session.getLanguage(),
+                session.getDocument().getTitle(),
+                skillCatalog.all().stream().filter(s -> fixed.contains(s.key())).map(SkillResponse::of).toList(),
+                skillCatalog.all().stream().filter(s -> !fixed.contains(s.key())).map(SkillResponse::of).toList());
     }
 
     @Override
@@ -167,7 +163,7 @@ public class SessionServiceImpl implements SessionService {
         // would hold a DB connection open across that call and undo that design.
         ConversationResult result = conversationEngine.converse(new ConversationRequest(
                 userId, sessionId, request.getMessage(), parseInputType(request.getInputType()),
-                request.getCapabilityHint(), request.getPageStart(), request.getPageEnd(),
+                request.getSkill(), request.getPageStart(), request.getPageEnd(),
                 PageMode.ofWire(request.getPageMode())));
         return toResponse(result.botMessage());
     }
@@ -182,7 +178,7 @@ public class SessionServiceImpl implements SessionService {
     @Transactional(readOnly = true)
     public List<SessionNotificationResponse> getNotifications(Long userId, Long sessionId) {
         Session session = findOwned(userId, sessionId);
-        Map<String, String> t = NOTIF_TEXT.get(promptAssembler.resolveLanguage(session.getLanguage()));
+        Map<String, String> t = NOTIF_TEXT.get(Languages.resolve(session.getLanguage()));
         SessionProgressResponse progress = progressCalculator.compute(session);
 
         List<SessionNotificationResponse> notifications = new java.util.ArrayList<>();
@@ -205,8 +201,14 @@ public class SessionServiceImpl implements SessionService {
                 .orElseThrow(() -> new NoSuchElementException("Session not found"));
     }
 
-    private String resolveDifficulty(String difficulty) {
-        return (difficulty != null && DIFFICULTIES.contains(difficulty)) ? difficulty : "medium";
+    /** BooKI (and a deleted agent's sessions) report BooKI's id or the null link as the API's 0 / null. */
+    private static Long agentIdOf(AgentSnapshot agent) {
+        // Not a ternary: `cond ? BOOKI_ID (long) : getAgentId() (Long)` unboxes the
+        // Long and throws a NullPointerException for a deleted agent's null link.
+        if (agent.isSystem()) {
+            return SystemAgents.BOOKI_ID;
+        }
+        return agent.getAgentId();
     }
 
     private Message.InputType parseInputType(String inputType) {
@@ -225,11 +227,10 @@ public class SessionServiceImpl implements SessionService {
         response.setStartPage(session.getStartPage());
         response.setEndPage(session.getEndPage());
         response.setCurrentPage(session.getCurrentPage());
-        response.setDifficulty(session.getDifficulty());
-        response.setAiProfileId(session.getAiProfile() != null ? session.getAiProfile().getId() : null);
-        response.setReaderProfileId(session.getReaderProfile() != null ? session.getReaderProfile().getId() : null);
-        response.setEnabledCapabilities(promptAssembler.enabledCapabilities(session).stream()
-                .sorted().map(Capability::wire).toList());
+        AgentSnapshot agent = agentService.effectiveSnapshot(session);
+        response.setAgentId(agentIdOf(agent));
+        response.setAgentName(agent.getName());
+        response.setSkills(skillCatalog.all().stream().map(s -> s.key().wire()).toList());
         response.setLanguage(session.getLanguage());
         response.setAiProvider(aiProviderRegistry.resolveName(session.getAiProvider()));
         response.setCreatedAt(session.getCreatedAt());

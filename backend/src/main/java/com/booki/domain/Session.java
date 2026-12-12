@@ -36,17 +36,9 @@ public class Session {
     @Column(nullable = false, name = "current_page")
     private Integer currentPage;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "ai_profile_id")
-    private AiProfile aiProfile;
-
-    /** Null → resolve the user's default (or the built-in) at read time. */
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "reader_profile_id")
-    private ReaderProfile readerProfile;
-
-    @Column(nullable = false, length = 20)
-    private String difficulty;
+    /** The agent this session runs on, frozen at creation (ADR-035). */
+    @Embedded
+    private AgentSnapshot agent;
 
     @Column(nullable = false, length = 10)
     private String language;

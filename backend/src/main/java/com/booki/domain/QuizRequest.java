@@ -11,7 +11,7 @@ import java.time.Instant;
 /**
  * One generated quiz round, written at generation time — before any answer
  * comes in — so a report can always say what was actually requested (range,
- * question count, difficulty), not just what got answered. See ADR-030.
+ * question count, agent), not just what got answered. See ADR-030.
  */
 @Entity
 @Table(name = "quiz_requests")
@@ -33,9 +33,6 @@ public class QuizRequest {
 
     @Column(nullable = false, name = "end_page")
     private Integer endPage;
-
-    @Column(nullable = false, length = 20)
-    private String difficulty;
 
     @Column(nullable = false, name = "question_count")
     private Integer questionCount;

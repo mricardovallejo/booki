@@ -1,6 +1,5 @@
 package com.booki.service.impl;
 
-import com.booki.domain.Capability;
 import com.booki.domain.User;
 import com.booki.dto.UpdateUserRequest;
 import com.booki.dto.UserResponse;
@@ -12,8 +11,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.util.EnumSet;
-import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,23 +42,13 @@ class UserServiceImplTest {
     }
 
     @Test
-    void getCurrentUserReturnsTheAccountWideCapabilities() {
-        UserResponse response = service.getCurrentUser(USER_ID);
-        assertThat(response.getEnabledCapabilities())
-                .containsExactlyInAnyOrder("quiz", "summary", "explain", "mnemonic");
-    }
-
-    @Test
-    void updateCurrentUserAppliesNameAndCapabilitiesIgnoringUnknownOnes() {
+    void updateCurrentUserTrimsTheName() {
         UpdateUserRequest request = new UpdateUserRequest();
         request.setName("  New Name  ");
-        request.setEnabledCapabilities(List.of("quiz", "explain", "translate")); // translate ignored
 
         UserResponse response = service.updateCurrentUser(USER_ID, request);
 
         assertThat(response.getName()).isEqualTo("New Name");
-        assertThat(response.getEnabledCapabilities()).containsExactlyInAnyOrder("quiz", "explain");
-        assertThat(user.getEnabledCapabilities()).isEqualTo(EnumSet.of(Capability.QUIZ, Capability.EXPLAIN));
     }
 
     @Test
@@ -70,8 +57,6 @@ class UserServiceImplTest {
         UserResponse response = service.updateCurrentUser(USER_ID, request);
 
         assertThat(response.getName()).isEqualTo("Reader");
-        assertThat(response.getEnabledCapabilities())
-                .containsExactlyInAnyOrder("quiz", "summary", "explain", "mnemonic");
     }
 
     @Test

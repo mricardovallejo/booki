@@ -43,7 +43,7 @@ export default function Layout() {
             </Link>
             <Link to={ROUTES.library} className="transition hover:text-booki-accent">My books</Link>
             <Link to={ROUTES.tags} className="transition hover:text-booki-accent">Tags</Link>
-            <Link to={ROUTES.aiProfiles} className="transition hover:text-booki-accent">Reading setup</Link>
+            <Link to={ROUTES.agents} className="transition hover:text-booki-accent">Agents</Link>
           </nav>
           <div ref={menuRef} className="relative flex items-center gap-3">
             <button
@@ -87,11 +87,11 @@ export default function Layout() {
                   Account details
                 </Link>
                 <Link
-                  to={ROUTES.aiProfiles}
+                  to={ROUTES.agents}
                   onClick={() => setMenuOpen(false)}
                   className="block px-4 py-2 text-sm text-white/90 transition hover:bg-booki-card"
                 >
-                  Reading setup
+                  Agents
                 </Link>
                 <button
                   onClick={onLogout}

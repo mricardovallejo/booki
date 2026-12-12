@@ -1,0 +1,187 @@
+name: Deploy (preview)
+
+# Deploys a branch to its own environment, next to production and never over it:
+#   backend  → Cloud Run service  booki-backend-<branch>
+#   frontend → Firebase Hosting preview channel  <branch>  (URL printed in the summary)
+#   database → PREVIEW_DB_* secrets: a Neon branch, NEVER the production database.
+#              Flyway runs this branch's migrations on it (e.g. the irreversible V3).
+# Production stays on deploy.yml (push to main). Runbook: docs/deployment.md, "Preview deploys".
+
+on:
+  push:
+    branches: [BookiAgentic]   # add branches here to deploy them on every push
+  workflow_dispatch:           # or run it by hand: Actions → Deploy (preview) → pick any branch
+
+concurrency:
+  group: preview-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Backend tests
+        working-directory: backend
+        run: ./gradlew --no-daemon test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend lint + type-check + build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npx tsc --noEmit
+          npm run build
+
+  backend:
+    needs: verify
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+      service: ${{ steps.names.outputs.service }}
+      channel: ${{ steps.names.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Refuse to deploy main or to touch the production database
+        env:
+          PREVIEW_DB_HOST: ${{ secrets.PREVIEW_DB_HOST }}
+          PREVIEW_DB_NAME: ${{ secrets.PREVIEW_DB_NAME }}
+          PROD_DB_HOST: ${{ secrets.DB_HOST }}
+          PROD_DB_NAME: ${{ secrets.DB_NAME }}
+        run: |
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            echo "::error::main deploys to production with deploy.yml, not here."; exit 1
+          fi
+          if [ -z "$PREVIEW_DB_HOST" ] || [ -z "$PREVIEW_DB_NAME" ]; then
+            echo "::error::Set the PREVIEW_DB_* secrets (a Neon branch). See docs/deployment.md, Preview deploys."; exit 1
+          fi
+          if [ "$PREVIEW_DB_HOST" = "$PROD_DB_HOST" ] && [ "$PREVIEW_DB_NAME" = "$PROD_DB_NAME" ]; then
+            echo "::error::PREVIEW_DB_* points at the production database. Use a Neon branch."; exit 1
+          fi
+
+      # Cloud Run names: lowercase letters, digits and hyphens, at most 49 chars.
+      - name: Names from the branch
+        id: names
+        run: |
+          SLUG=$(echo "${{ github.ref_name }}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' | cut -c1-30 | sed -E 's/-+$//')
+          echo "service=booki-backend-$SLUG" >> "$GITHUB_OUTPUT"
+          echo "channel=$SLUG" >> "$GITHUB_OUTPUT"
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # Same settings as production except: its own service, the preview
+      # database, and CORS/APP_URL (set by the frontend job once the channel URL
+      # is known; until then, production's values).
+      - name: Deploy backend to Cloud Run
+        id: deploy
+        run: |
+          cat > env.yaml <<EOF
+          SPRING_PROFILES_ACTIVE: "dev"
+          LOGGING_STRUCTURED_FORMAT_CONSOLE: "logstash"
+          DB_HOST: "${{ secrets.PREVIEW_DB_HOST }}"
+          DB_PORT: "${{ secrets.PREVIEW_DB_PORT || secrets.DB_PORT }}"
+          DB_NAME: "${{ secrets.PREVIEW_DB_NAME }}"
+          DB_USER: "${{ secrets.PREVIEW_DB_USER }}"
+          DB_PASSWORD: "${{ secrets.PREVIEW_DB_PASSWORD }}"
+          DB_SSLMODE: "require"
+          JWT_SECRET: "${{ secrets.JWT_SECRET }}"
+          AI_PROVIDER: "claude"
+          OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}"
+          ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}"
+          CORS_ALLOWED_ORIGINS: "${{ secrets.CORS_ALLOWED_ORIGINS }}"
+          STORAGE_DRIVER: "s3"
+          S3_ENDPOINT: "https://storage.googleapis.com"
+          S3_BUCKET: "${{ secrets.PREVIEW_S3_BUCKET || secrets.S3_BUCKET }}"
+          S3_ACCESS_KEY: "${{ secrets.S3_ACCESS_KEY }}"
+          S3_SECRET_KEY: "${{ secrets.S3_SECRET_KEY }}"
+          S3_PATH_STYLE: "true"
+          SMTP_HOST: "${{ secrets.SMTP_HOST }}"
+          SMTP_PORT: "${{ secrets.SMTP_PORT || '587' }}"
+          SMTP_USERNAME: "${{ secrets.SMTP_USERNAME }}"
+          SMTP_PASSWORD: "${{ secrets.SMTP_PASSWORD }}"
+          EMAIL_FROM: "${{ secrets.EMAIL_FROM }}"
+          APP_URL: "https://${{ secrets.GCP_PROJECT_ID }}.web.app"
+          PASSWORD_RESET_ALLOWED_RECIPIENTS: "${{ secrets.PASSWORD_RESET_ALLOWED_RECIPIENTS }}"
+          EOF
+          URL=$(gcloud run deploy "${{ steps.names.outputs.service }}" \
+            --quiet \
+            --project "${{ secrets.GCP_PROJECT_ID }}" \
+            --region "${{ vars.GCP_REGION }}" \
+            --source backend \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 1 \
+            --memory 1Gi \
+            --timeout 600 \
+            --port 8080 \
+            --env-vars-file env.yaml \
+            --format 'value(status.url)')
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Backend: $URL"
+
+  frontend:
+    needs: backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build with the preview backend URL baked in
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ needs.backend.outputs.url }}/api
+        run: |
+          npm ci
+          npm run build
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # A preview channel keeps the same URL for the same branch, and expires
+      # on its own after 30 days without a deploy. Production is untouched.
+      - name: Deploy frontend to a Firebase preview channel
+        id: channel
+        working-directory: frontend
+        run: |
+          OUT=$(npx --yes firebase-tools@13 hosting:channel:deploy "${{ needs.backend.outputs.channel }}" \
+            --expires 30d --project "${{ secrets.GCP_PROJECT_ID }}" --non-interactive --json)
+          URL=$(echo "$OUT" | jq -r '.result[].url' | head -1)
+          if [ -z "$URL" ] || [ "$URL" = "null" ]; then echo "$OUT"; exit 1; fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      # Let the preview frontend call the preview backend, and point password
+      # reset links at it.
+      - name: Allow the channel URL on the preview backend
+        run: |
+          gcloud run services update "${{ needs.backend.outputs.service }}" \
+            --quiet \
+            --project "${{ secrets.GCP_PROJECT_ID }}" \
+            --region "${{ vars.GCP_REGION }}" \
+            --update-env-vars "CORS_ALLOWED_ORIGINS=${{ steps.channel.outputs.url }},APP_URL=${{ steps.channel.outputs.url }}"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Preview of \`${{ github.ref_name }}\`"
+            echo "- App: ${{ steps.channel.outputs.url }}"
+            echo "- API: ${{ needs.backend.outputs.url }}/api"
+          } >> "$GITHUB_STEP_SUMMARY"

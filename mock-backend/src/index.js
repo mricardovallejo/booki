@@ -7,9 +7,8 @@ const { errorHandler } = require('./middleware');
 const { register, login } = require('./auth');
 const documentsRoutes = require('./routes/documents');
 const sessionsRoutes = require('./routes/sessions');
-const aiProfilesRoutes = require('./routes/aiProfiles');
-const appProfileRoutes = require('./routes/appProfile');
-const readerProfilesRoutes = require('./routes/readerProfiles');
+const agentsRoutes = require('./routes/agents');
+const skillsRoutes = require('./routes/skills');
 const collectionsRoutes = require('./routes/collections');
 const usersRoutes = require('./routes/users');
 const reportsRoutes = require('./routes/reports');
@@ -58,9 +57,8 @@ app.post('/api/auth/reset-password', (req, res) => {
 
 app.use('/api/documents', documentsRoutes);
 app.use('/api/sessions', sessionsRoutes);
-app.use('/api/ai-profiles', aiProfilesRoutes);
-app.use('/api/app-profile', appProfileRoutes);
-app.use('/api/reader-profiles', readerProfilesRoutes);
+app.use('/api/agents', agentsRoutes);
+app.use('/api/skills', skillsRoutes);
 app.use('/api/collections', collectionsRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/reports', reportsRoutes);

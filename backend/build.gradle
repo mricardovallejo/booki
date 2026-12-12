@@ -66,6 +66,17 @@ dependencies {
 	implementation 'org.commonmark:commonmark-ext-gfm-tables:0.31.0'
 	implementation 'io.github.openhtmltopdf:openhtmltopdf-pdfbox:1.1.105'
 
+	// Spring AI (ADR-035): the agent conversation — ChatClient, tool calling,
+	// chat memory, prompt caching. The model *libraries*, not the starters: no
+	// auto-configuration, so a missing API key never breaks startup and every
+	// provider (incl. Kimi on the OpenAI-compatible client) is built the same
+	// way in config/AiClientsConfig from our own booki.ai.* properties.
+	implementation platform('org.springframework.ai:spring-ai-bom:2.1.0')
+	implementation 'org.springframework.ai:spring-ai-client-chat'
+	implementation 'org.springframework.ai:spring-ai-anthropic'
+	implementation 'org.springframework.ai:spring-ai-openai'
+	implementation 'org.springframework.ai:spring-ai-ollama'
+
 	// Real email delivery for sent reports (booki.email.enabled) — SMTP via JavaMailSender.
 	implementation 'org.springframework.boot:spring-boot-starter-mail'
 

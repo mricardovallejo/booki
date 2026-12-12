@@ -34,12 +34,15 @@ public class OpenAiSpeechToTextProvider implements SpeechToTextProvider {
     /** Host of the base URL — this client also serves OpenAI-compatible APIs (e.g. Groq), so "openai" could be wrong. */
     private final String provider;
     private final boolean configured;
+    private final OpenAiVoiceCredentials credentials;
 
     public OpenAiSpeechToTextProvider(
             @Value("${booki.voice.openai.api-key:}") String apiKey,
             @Value("${booki.voice.openai.base-url:https://api.openai.com/v1}") String baseUrl,
-            @Value("${booki.voice.openai.stt-model:whisper-1}") String model) {
+            @Value("${booki.voice.openai.stt-model:whisper-1}") String model,
+            OpenAiVoiceCredentials credentials) {
         this.configured = apiKey != null && !apiKey.isBlank();
+        this.credentials = credentials;
         this.model = model;
         this.provider = URI.create(baseUrl).getHost();
         this.webClient = WebClient.builder()
@@ -52,6 +55,11 @@ public class OpenAiSpeechToTextProvider implements SpeechToTextProvider {
     @Override
     public boolean isConfigured() {
         return configured;
+    }
+
+    @Override
+    public boolean isAvailable() {
+        return configured && credentials.isUsable();
     }
 
     @Override
@@ -93,6 +101,7 @@ public class OpenAiSpeechToTextProvider implements SpeechToTextProvider {
         } catch (Exception e) {
             log.error("STT call failed provider={} model={} durationMs={} cause={}",
                     provider, model, System.currentTimeMillis() - startedAt, OutboundHttp.describeFailure(e), e);
+            credentials.recordFailure(e);
             throw new VoiceProviderException("stt", e);
         }
     }

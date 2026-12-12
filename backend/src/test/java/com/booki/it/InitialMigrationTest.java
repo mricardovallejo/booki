@@ -18,6 +18,7 @@ class InitialMigrationTest {
         Flyway.configure()
                 .dataSource(url, "sa", "")
                 .locations("classpath:db/migration")
+                .target("1") // V3 drops reader_profiles again
                 .load()
                 .migrate();
 

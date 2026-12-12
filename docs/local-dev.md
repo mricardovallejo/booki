@@ -103,6 +103,13 @@ in **PostgreSQL compatibility mode** so the SQL it parses matches the real
 database. A session that doesn't explicitly pick an AI model defaults to
 **Ollama** here (see §4 below) — free, but needs Ollama actually installed and
 running; otherwise chat/quiz/summary return a controlled `502` provider error.
+To use Claude instead, add `AI_PROVIDER=claude` (with `ANTHROPIC_API_KEY`) to
+`.env`. Every model call logs `agent.call ok … native=…`; from the second chat
+turn on, `cache_read_input_tokens` there means prompt caching works.
+
+An existing `~/booki-local-db` is migrated on the next start: `V2__agents.sql`
+turns edited tutor profiles into agents and `V3__drop_profiles.sql` deletes
+the old profile tables. Copy the file first if you want to keep the old data.
 
 On startup you'll see a **warning that `booki.jwt.secret` is unset** and the
 backend is signing with a random ephemeral key. That's expected for local dev —

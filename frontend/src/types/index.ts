@@ -1,7 +1,6 @@
 export type SessionLanguage = 'en' | 'es' | 'fr';
-/** Conversational capability a quick-action button asks the backend to run directly. */
-export type CapabilityHint = 'quiz' | 'summary' | 'explain' | 'mnemonic';
-export type Difficulty = 'easy' | 'medium' | 'hard';
+/** A pedagogical skill the agent can use; also what a quick action / slash command asks for. */
+export type SkillKey = 'quiz' | 'summary' | 'explain' | 'mnemonic';
 export type AiProvider = 'claude' | 'openai' | 'kimi' | 'ollama';
 
 /** Whether a page number is the raw physical PDF index or the book's own printed/editorial numbering. */
@@ -12,102 +11,57 @@ export interface User {
   email: string;
   name: string;
   createdAt: string;
-  /** Which conversational capabilities this account allows (subset of CapabilityHint) — account-wide, not per tutor profile. */
-  enabledCapabilities: CapabilityHint[];
   /** What this user explicitly set, if anything — null means "using the app's global default". */
   defaultReportEmail: string | null;
   /** defaultReportEmail if set, else the app's global default, else null — what to prefill a report's recipient with. */
   effectiveReportEmail: string | null;
 }
 
-/** Which family an App Profile slot belongs to, used to group them in the editor. */
-export type AppProfileSlotGroup = 'difficulty' | 'functions' | 'routing';
-
 /**
- * One row of the account-wide App Profile: a difficulty rubric (what
- * easy/medium/hard mean for quiz questions), a function prompt (how BooKI
- * writes a quiz question, grades an answer, summarizes, explains, or builds
- * a mnemonic), or the capability-routing instruction. One editable set per
- * account — never tied to any one tutor profile. `originalText` is the
- * shipped baseline for the Edited/Original badge and "restore original text".
+ * A skill: `text` skills are instructions the agent reads; `tool` skills are
+ * secure backend code (quiz generation, grading) the agent calls. Read-only.
  */
-export interface AppProfileSlot {
-  key: string;
-  label: string;
-  group: AppProfileSlotGroup;
-  lockedPreamble: string | null;
-  lockedPostamble: string | null;
-  text: string;
-  originalText: string;
-  modified: boolean;
+export interface Skill {
+  key: SkillKey;
+  name: string;
+  /** Slash command that triggers it in the chat, e.g. `/resumen`. */
+  command: string;
+  kind: 'text' | 'tool';
+  description: string;
 }
 
-/** Structured self-assessed level, used to suggest a session difficulty. */
-export type ReaderLevel = 'beginner' | 'intermediate' | 'advanced';
-
-/**
- * Who is reading, in one study context ("Languages", "Sciences", "Philosophy").
- * Describes the reader, not the assistant — an Ai Profile points at one via
- * `readerProfileId`. Shared: editing it affects every profile that uses it.
- */
-export interface ReaderProfile {
+export interface AgentSummary {
   id: number;
   name: string;
+  /** The built-in BooKI agent: no content, no edit, no duplicate, no delete. */
+  system: boolean;
+  /** The agent new sessions start with. */
   isDefault: boolean;
-  /** Shipped templates are read-only; user-owned profiles are editable. */
-  readOnly: boolean;
-  readerLevel: ReaderLevel | null;
-  context: string;
+  /** Skills that always ride in the agent's prompt (from the .md frontmatter). */
+  fixedSkills: SkillKey[];
   updatedAt: string;
 }
 
-export interface AiProfileSummary {
-  id: number;
-  name: string;
-  isDefault: boolean;
-  updatedAt: string;
-}
-
-/**
- * An AI Profile ("tutor profile"): a name and a persona — nothing else.
- * `personaOriginal` is the shipped baseline for the Edited/Original badge.
- * Enabled capabilities, difficulty rubrics, and function prompts are all
- * account-wide (see `User` and the App Profile), not part of this.
- */
-export interface AiProfile extends AiProfileSummary {
-  persona: string;
-  personaOriginal: string;
-  personaModified: boolean;
-}
-
-export type SessionContextGroup =
-  | 'core'
-  | 'persona'
-  | 'reader'
-  | 'functions'
-  | 'routing'
-  | 'session';
-
-/** One part of the instructions BooKI reads before answering, as shown in the context panel. */
-export interface SessionContextLayer {
-  key: string;
-  group: SessionContextGroup;
-  label: string;
-  editable: boolean;
-  source: string;
+/** An agent: one Markdown file (persona, who reads, difficulty…). `content` is null for the system agent. */
+export interface Agent extends AgentSummary {
   content: string | null;
 }
 
+export interface AgentTemplate {
+  content: string;
+  maxChars: number;
+}
+
+/** What the agent works with in a session — a snapshot frozen when the session was created. */
 export interface SessionContext {
-  aiProfileId: number | null;
-  aiProfileName: string | null;
-  /** Present once the reader-profile split reaches the backend (frontend + mock have it). */
-  readerProfileId?: number | null;
-  readerProfileName?: string | null;
+  agentId: number;
+  agentName: string;
+  agentSystem: boolean;
+  agentSnapshotAt: string;
   language: SessionLanguage;
-  difficulty: Difficulty;
-  enabledCapabilities: CapabilityHint[];
-  layers: SessionContextLayer[];
+  documentTitle: string | null;
+  fixedSkills: Skill[];
+  onDemandSkills: Skill[];
 }
 
 /** How a Document's pagination offset was established — MANUAL always wins over auto-detection. */
@@ -131,10 +85,11 @@ export interface Session {
   /** How far the reader has actually got — informational. */
   endPage: number;
   currentPage: number;
-  difficulty: Difficulty;
-  aiProfileId?: number | null;
-  readerProfileId?: number | null;
-  enabledCapabilities: CapabilityHint[];
+  /** The agent this session runs (snapshot taken at creation). */
+  agentId: number;
+  agentName: string;
+  /** Skills available in this session (quick actions + slash commands). */
+  skills: SkillKey[];
   language: SessionLanguage;
   aiProvider: AiProvider;
   createdAt: string;
@@ -148,6 +103,8 @@ export interface Message {
   inputType: 'TEXT' | 'VOICE';
   message: string;
   createdAt: string;
+  /** The skill this turn ran; a `summary` can be saved as a PDF. */
+  skill?: SkillKey | null;
 }
 
 export interface Tag {
@@ -165,9 +122,7 @@ export interface QuizQuestion {
 }
 
 export interface QuizConfig {
-  aiProfileId: number | null;
-  profileName: string | null;
-  difficulty: Difficulty;
+  agentName: string | null;
   questionCount: number;
   startPage: number;
   endPage: number;
@@ -194,8 +149,7 @@ export interface QuizAttempt {
   correct: boolean;
   score: number;
   feedback: string;
-  difficulty: Difficulty;
-  profileName: string | null;
+  agentName: string | null;
   createdAt: string;
 }
 

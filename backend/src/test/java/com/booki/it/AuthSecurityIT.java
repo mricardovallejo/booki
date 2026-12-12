@@ -1,8 +1,7 @@
 package com.booki.it;
 
-import com.booki.dto.AiProfileSummaryResponse;
+import com.booki.dto.AgentSummaryResponse;
 import com.booki.dto.AuthResponse;
-import com.booki.dto.ReaderProfileResponse;
 import com.booki.dto.UpdateUserRequest;
 import com.booki.dto.UserResponse;
 import org.junit.jupiter.api.Test;
@@ -45,40 +44,31 @@ class AuthSecurityIT extends IntegrationTestBase {
     }
 
     @Test
-    void registerSeedsEveryShippedAiProfile() {
+    void aNewAccountStartsWithBooKIAsItsOnlyAndDefaultAgent() {
         AuthData user = register();
 
-        ResponseEntity<List<AiProfileSummaryResponse>> response = rest.exchange(
-                "/api/ai-profiles", HttpMethod.GET, new HttpEntity<>(auth(user.token())),
+        ResponseEntity<List<AgentSummaryResponse>> response = rest.exchange(
+                "/api/agents", HttpMethod.GET, new HttpEntity<>(auth(user.token())),
                 new ParameterizedTypeReference<>() {
                 });
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        List<AiProfileSummaryResponse> profiles = response.getBody();
-        assertThat(profiles).hasSize(5);
-        assertThat(profiles).extracting(AiProfileSummaryResponse::name)
-                .containsExactlyInAnyOrder("BooKI", "Teacher", "Critic", "Step by Step", "Learning Specialist");
-        assertThat(profiles).filteredOn(AiProfileSummaryResponse::isDefault)
-                .singleElement().extracting(AiProfileSummaryResponse::name).isEqualTo("BooKI");
+        assertThat(response.getBody()).singleElement().satisfies(agent -> {
+            assertThat(agent.id()).isZero();
+            assertThat(agent.name()).isEqualTo("BooKI");
+            assertThat(agent.system()).isTrue();
+            assertThat(agent.isDefault()).isTrue();
+        });
     }
 
     @Test
-    void registerSeedsAnEditableDefaultReaderProfile() {
+    void theRetiredProfileEndpointsAreGone() {
         AuthData user = register();
-
-        ResponseEntity<List<ReaderProfileResponse>> response = rest.exchange(
-                "/api/reader-profiles", HttpMethod.GET, new HttpEntity<>(auth(user.token())),
-                new ParameterizedTypeReference<>() {
-                });
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).filteredOn(profile -> !profile.readOnly())
-                .singleElement()
-                .satisfies(profile -> {
-                    assertThat(profile.name()).isEqualTo("My reader profile");
-                    assertThat(profile.isDefault()).isTrue();
-                    assertThat(profile.context()).contains("Calibrate your support from evidence in the conversation");
-                });
+        for (String path : List.of("/api/ai-profiles", "/api/reader-profiles", "/api/app-profile")) {
+            ResponseEntity<String> response = rest.exchange(
+                    path, HttpMethod.GET, new HttpEntity<>(auth(user.token())), String.class);
+            assertThat(response.getStatusCode()).as(path).isEqualTo(HttpStatus.NOT_FOUND);
+        }
     }
 
     @Test

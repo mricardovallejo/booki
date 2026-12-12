@@ -23,7 +23,7 @@ booki/
 | Database | PostgreSQL (dev / deployed), H2 in PostgreSQL mode (tests / no-Docker local) |
 | PDFs | Apache PDFBox for page count at import + on-the-fly plain-text fallback; the file itself is uploaded to a document-capable provider (Claude/OpenAI) and read directly (ADR-025). Files stored via the `StorageAdapter` seam (local disk today) |
 | Frontend | React 18, TypeScript, Tailwind CSS, Vite, PWA, react-pdf |
-| AI | `AiProvider` interface with 4 always-registered providers (`claude`, `openai`, `kimi`, `ollama`), chosen per session; Claude/OpenAI can read an uploaded PDF directly, Kimi/Ollama fall back to plain text (ADR-025) |
+| AI | **Spring AI 2.1** (model libraries, no starters): one `ChatClient` per provider (`claude`, `openai`, `kimi`, `ollama`), chosen per session; tool calling for skills; prompt caching per provider. Claude/OpenAI read the PDF slice directly, Kimi/Ollama get extracted text (ADR-025). Hand-written `AiProvider` classes remain only for vision (pagination offset, figure placement) |
 | Email | `spring-boot-starter-mail` (`ReportEmailSender`) for sent reports — degrades to "simulated" if unconfigured (ADR-027) |
 | Voice | Server-side `SpeechToTextProvider` / `TextToSpeechProvider` (OpenAI-compatible impl); browser `SpeechRecognition` only as a fallback |
 
@@ -31,8 +31,9 @@ booki/
 
 The reading **Session** is the context. Every way of talking to BooKI —
 typing, a quick-action button, or speaking — converges on one
-**`ConversationEngine`**, which composes that session context with conversational
-**capabilities** and an **AI provider**.
+**`ConversationEngine`**, which runs the session's **agent** (a teacher written
+in Markdown, snapshotted when the session starts) with its **skills** on an
+**AI provider** (ADR-035, branch `BookiAgentic`).
 
 Sessions are open-ended: `startPage` is just where the session opens (not a
 locked range — `CreateSessionModal` doesn't even ask for it), `endPage` is a
@@ -46,13 +47,16 @@ converted via the document's detected-or-manual offset) terms — see ADR-030.
 
 ```
   TEXT ─────────────┐
-  QUICK ACTION ─────┼──▶  ConversationEngine
+  QUICK ACTION / ───┤
+  SLASH COMMAND ────┼──▶  ConversationEngine
   VOICE ─▶ STT ─────┘         │
-                              ├─ SessionContext  (document, reading progress, current page,
-                              │                   language, AI Profile persona, account-wide
-                              │                   App Profile layers, recent history — docs/prompts.md)
-                              ├─ Capabilities    (quiz · summary · explain · mnemonic)
-                              ├─ AiProvider      (claude / openai / kimi / ollama)
+                              ├─ Agent snapshot  (base rules + agent .md + fixed skills
+                              │                   + skill index + active page range — docs/prompts.md)
+                              ├─ Skills          (instruction files; loadSkill and gradeQuizAnswer
+                              │                   as @Tools; quiz scoring in QuizSkill) — the agent picks
+                              ├─ Memory          (last 20 session messages)
+                              ├─ AgentCall       (cache-ordered messages → Spring AI ChatClient:
+                              │                   claude / openai / kimi / ollama)
                               │
                               └─▶ reply ──▶ persisted Message ──▶ (optional TTS)
 ```
@@ -63,40 +67,42 @@ converted via the document's detected-or-manual offset) terms — see ADR-030.
   are thin adapters.
 - **One `Message` model** for text and voice (`InputType.TEXT` / `VOICE`), one
   history window, one persistence path.
-- **Capabilities are conversational, not separate systems.** The model opts into
-  one via a provider-neutral routing directive, or a quick-action button names
-  one explicitly (`capabilityHint`). They reuse `QuizService` / `ReportService`.
+- **Skills are conversational, not separate systems.** The agent picks one
+  through Spring AI tool calling, or a quick action / slash command names one
+  explicitly (`skill`). Quiz scoring is code (`QuizSkill`, pass mark 0.6); the
+  model decides *when* to quiz, the code decides how it's scored and whether
+  it's recorded (panel: yes; chat: practice only).
+- **Small, cacheable prompt.** Stable parts first (tools, base rules, agent,
+  fixed skills), variable parts last, so providers' prompt caching applies.
 - **Voice is cloud and provider-agnostic.** The browser only captures and plays
   audio; STT/TTS run on the backend with server-side credentials. Session
   language drives the locale.
-- **Streaming-ready, not streaming.** The provider and engine interfaces have
-  opt-in streaming companions (`StreamingAiProvider`,
-  `ConversationEngine.converseStreaming`) so an SSE path can be added later
-  without touching what ships today.
+- **The summary streams** (SSE, `AgentCall.stream`, ADR-034); chat replies are
+  short and come back whole.
 
-See `docs/decisions.md` (ADR-008 capabilities, ADR-009 voice, ADR-010 streaming)
+See `docs/decisions.md` (ADR-035 agents and skills, ADR-009 voice, ADR-010 streaming)
 and `docs/ai-voice.md` for the detail.
 
 ## Backend layers
 
 - `controller` → REST controllers (incl. `VoiceController`)
 - `service` → service interfaces
-- `service/impl` → implementations; the prompt assembly lives in `prompt/PromptAssembler` (`docs/prompts.md`). On sign-up `ReaderProfileProvisioner` seeds the reader profile inline, and `AuthServiceImpl` publishes `service/event/UserRegisteredEvent` which `WelcomeDocumentProvisioner` handles after commit to seed the bundled guide (ADR-020, ADR-022).
-- `src/main/resources/prompts/catalog.yml` → versioned canonical core, defaults and tutor personas; loaded and validated by `SlotPromptCatalog`
-- `conversation` → `ConversationEngine`, `ConversationRequest/Result/Stream`
-- `conversation/capability` → `ConversationCapability` + registry + the 4 capabilities
+- `service/impl` → implementations (agents, sessions, quiz, reports, documents…). On sign-up `AuthServiceImpl` publishes `service/event/UserRegisteredEvent` which `WelcomeDocumentProvisioner` handles after commit to seed the bundled guide (ADR-022).
+- `agent` → the Spring AI layer: `AgentCall`, `AgentChatClients`, `AgentPromptBuilder`, `SkillTools`, `QuizSkill`, `SkillCatalog`, `SystemAgents`, `AgentMarkdown`, `Languages` (`docs/prompts.md`)
+- `src/main/resources/agents/` → `base-rules.md`, `booki.md` (system agent), `template.md`; `src/main/resources/skills/` → one `.md` per skill + `quiz-grading.md`
+- `conversation` → `ConversationEngine`, `ConversationRequest/Result`, `ConversationFailedException`
 - `voice` → `SpeechToTextProvider` / `TextToSpeechProvider`, their OpenAI impls, `VoiceConversationService`
 - `domain` → JPA entities
 - `repository` → Spring Data JPA
 - `security` → JWT util + filter (the filter also checks the token's user still exists)
-- `ai` → `AiProvider` + `AiProviderRegistry` + `StreamingAiProvider`
+- `ai` → `ActivityContentService` + `PageRangeResolver` (what pages a turn reads), `PaginationDetectionService`, and the vision providers `AiProvider` + `AiProviderRegistry`
 - `dto` → request/response (write DTOs carry Bean Validation constraints; see `docs/backend.md` "Request validation")
-- `config` → Spring Security config, the global exception handler (sanitizes uncaught errors), `OutboundHttp` (provider timeouts), `AsyncConfig` (one small background pool — welcome-guide seeding), actuator/OpenAPI config
+- `config` → `AiClientsConfig` (the Spring AI chat models), Spring Security config, the global exception handler (sanitizes uncaught errors), `OutboundHttp` (provider timeouts), `AsyncConfig` (one small background pool — welcome-guide seeding), actuator/OpenAPI config
 - `util` → cross-cutting helpers (e.g. `SecurityUtil` for the current user id)
 
 ## Frontend layers
 
-- `src/pages` → screens (Login, Home eager; Session, AiProfiles, Profile `React.lazy` — Session pulls in react-pdf/pdf.js, kept out of the initial bundle)
+- `src/pages` → screens (Login, Home eager; Session, Agents, Profile `React.lazy` — Session pulls in react-pdf/pdf.js, kept out of the initial bundle)
 - `src/components` → reusable components (Layout, PdfViewer, ChatPanel, VoiceButton, QuizPanel, …) — see `docs/frontend.md`
 - `src/api` → backend calls, one file per resource (incl. `voice.ts`)
 - `src/hooks` → custom hooks on `src/api` (`useChat` with `send` + `sendVoice`, `useSession`, `useQuiz`, `useVoiceRecorder` for cloud capture, `useVoice` for the browser fallback, …)

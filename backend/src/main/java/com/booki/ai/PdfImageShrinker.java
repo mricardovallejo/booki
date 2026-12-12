@@ -47,6 +47,8 @@ final class PdfImageShrinker {
                 return pdf;
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
+            // Same pages → same bytes, or the prompt cache misses (see ActivityContentService).
+            document.setDocumentId(ActivityContentService.STABLE_DOCUMENT_ID);
             document.save(out);
             byte[] shrunk = out.toByteArray();
             return shrunk.length < pdf.length ? shrunk : pdf;

@@ -15,7 +15,7 @@ public class QuizAttemptResponse {
     private boolean correct;
     private double score;
     private String feedback;
-    private String difficulty;
-    private String profileName;
+    /** The agent that asked and graded it. */
+    private String agentName;
     private Instant createdAt;
 }

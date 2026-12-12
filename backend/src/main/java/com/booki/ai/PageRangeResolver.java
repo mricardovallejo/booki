@@ -48,6 +48,10 @@ public class PageRangeResolver {
         int pageCount = document.getPageCount();
         int clampedEnd = Math.max(1, Math.min(rawEnd, pageCount));
         int clampedStart = Math.max(1, Math.min(rawStart, clampedEnd));
+        // Which pages actually reach the model, for every activity: the one line
+        // that tells "the reader asked 25-35" apart from "the model got 1-35".
+        log.info("page.range document={} requested={}-{} mode={} physical={}-{}", document.getId(), start, end,
+                mode == null ? "PHYSICAL" : mode, clampedStart, clampedEnd);
         return new PhysicalRange(clampedStart, clampedEnd);
     }
 

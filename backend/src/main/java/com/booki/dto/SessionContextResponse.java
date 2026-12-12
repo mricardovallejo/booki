@@ -1,28 +1,20 @@
 package com.booki.dto;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
- * Every part of the instructions BooKI reads before answering a session's turn —
- * not just the editable ones. {@code group} lets a client fold the heavy parts
- * ({@code functions}, {@code routing}) away. Served by {@code GET /sessions/{id}/context}.
+ * What the agent works with in a session (ADR-035) — served by
+ * {@code GET /sessions/{id}/context} behind the ℹ button: the agent snapshot and
+ * its skills, split into always-loaded and loaded-on-demand.
  */
 public record SessionContextResponse(
-        Long aiProfileId,
-        String aiProfileName,
-        Long readerProfileId,
-        String readerProfileName,
+        Long agentId,
+        String agentName,
+        boolean agentSystem,
+        Instant agentSnapshotAt,
         String language,
-        String difficulty,
-        List<String> enabledCapabilities,
-        List<Layer> layers) {
-
-    public record Layer(
-            String key,
-            String group,
-            String label,
-            boolean editable,
-            String source,
-            String content) {
-    }
+        String documentTitle,
+        List<SkillResponse> fixedSkills,
+        List<SkillResponse> onDemandSkills) {
 }

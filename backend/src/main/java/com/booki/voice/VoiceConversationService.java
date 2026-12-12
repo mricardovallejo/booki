@@ -77,7 +77,7 @@ public class VoiceConversationService {
         // studying together, or just saving the TTS cost) can opt out per turn.
         byte[] replyAudio = null;
         String replyAudioType = null;
-        if (wantsAudioReply && textToSpeech.isConfigured()) {
+        if (wantsAudioReply && textToSpeech.isAvailable()) {
             try {
                 TextToSpeechProvider.Speech speech =
                         textToSpeech.synthesize(result.botMessage().getMessage(), language);

@@ -30,16 +30,18 @@ export function useChat(sessionId: number, onActivity?: () => void) {
       pageRange: { start: number; end: number },
       inputType: 'TEXT' | 'VOICE' = 'TEXT',
       skill?: SkillKey
-    ) => {
-      if (!text.trim()) return;
+    ): Promise<Message | null> => {
+      if (!text.trim()) return null;
       setSending(true);
       setError(null);
       try {
-        await sendMessage(sessionId, text.trim(), inputType, skill, pageRange);
+        const reply = await sendMessage(sessionId, text.trim(), inputType, skill, pageRange);
         await refresh();
         onActivity?.();
+        return reply;
       } catch (err) {
         setError(getErrorMessage(err, 'BooKI could not reply. Try again.'));
+        return null;
       } finally {
         setSending(false);
       }

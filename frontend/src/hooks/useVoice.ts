@@ -8,7 +8,7 @@ interface UseVoice {
   stop: () => void;
 }
 
-const RECOGNITION_LOCALE: Record<SessionLanguage, string> = {
+export const RECOGNITION_LOCALE: Record<SessionLanguage, string> = {
   en: 'en-US',
   es: 'es-ES',
   fr: 'fr-FR'
@@ -65,4 +65,34 @@ export function useVoice(language: SessionLanguage = 'en'): UseVoice {
   };
 
   return { supported, listening, start, stop };
+}
+
+/** Whether this browser can read text aloud on its own (the fallback for cloud TTS). */
+export const browserCanSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+/**
+ * Read a reply aloud with the browser's own voice — used when cloud TTS is
+ * unavailable (no key, or the key was rejected). Cancels anything still being
+ * spoken so two replies never overlap.
+ */
+export function speakWithBrowser(text: string, language: SessionLanguage): void {
+  if (!browserCanSpeak || !text.trim()) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(stripMarkdown(text));
+  utterance.lang = RECOGNITION_LOCALE[language] ?? RECOGNITION_LOCALE.en;
+  window.speechSynthesis.speak(utterance);
+}
+
+export function stopBrowserSpeech(): void {
+  if (browserCanSpeak) window.speechSynthesis.cancel();
+}
+
+/** Replies are markdown; reading "asterisk asterisk" aloud is worse than useless. */
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[*_`#>|]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

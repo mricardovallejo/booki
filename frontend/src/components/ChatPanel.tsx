@@ -6,7 +6,7 @@ import { useChat } from '../hooks/useChat';
 import { useSession } from '../hooks/useSession';
 import { useSummary } from '../hooks/useSummary';
 import { useActivityRange } from '../context/ActivityRangeContext';
-import { useVoice } from '../hooks/useVoice';
+import { browserCanSpeak, speakWithBrowser, stopBrowserSpeech, useVoice } from '../hooks/useVoice';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 import { getVoiceCapabilities, type VoiceCapabilities } from '../api/voice';
 import VoiceButton from './VoiceButton';
@@ -229,7 +229,10 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   // Stop any spoken reply still playing when the panel unmounts (tab switch,
   // leaving the session) so audio never outlives the screen that started it.
   useEffect(() => {
-    return () => replyAudioRef.current?.pause();
+    return () => {
+      replyAudioRef.current?.pause();
+      stopBrowserSpeech();
+    };
   }, []);
 
   // Cloud path when the browser can record AND the backend has an STT provider;
@@ -237,6 +240,9 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   const cloudVoice = recorder.supported && !!voiceCaps?.stt;
   const voiceSupported = cloudVoice || fallbackVoice.supported;
   const voiceActive = recorder.recording || fallbackVoice.listening;
+  // Spoken replies: the cloud voice when the backend has working TTS, otherwise
+  // the browser's own (no key, or a key the provider rejected).
+  const canSpeakReplies = (cloudVoice && !!voiceCaps?.tts) || browserCanSpeak;
 
   const playReply = (audioBase64: string, contentType: string | null) => {
     // Never let two replies overlap: cut the previous clip before starting one.
@@ -254,7 +260,18 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
         const clip = await recorder.stop();
         if (clip) {
           const result = await sendVoice(clip, range, undefined, wantsAudioReply);
-          if (result?.audioBase64) playReply(result.audioBase64, result.audioContentType);
+          if (result?.audioBase64) {
+            playReply(result.audioBase64, result.audioContentType);
+          } else if (result && wantsAudioReply) {
+            // Cloud heard us but couldn't speak (TTS off or its key rejected).
+            speakWithBrowser(result.botMessage.message, lang);
+          } else if (!result) {
+            // The cloud turn failed — maybe the key was just rejected. Ask again
+            // so the next press uses the browser's recognizer instead.
+            getVoiceCapabilities()
+              .then(setVoiceCaps)
+              .catch(() => undefined);
+          }
         } else {
           setVoiceError("BooKI didn't catch any audio. Try again.");
         }
@@ -272,8 +289,10 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
       return;
     }
     const transcript = await fallbackVoice.start();
-    if (transcript) await send(transcript, range, 'VOICE');
-    else setVoiceError("BooKI couldn't hear you. Check your microphone and try again.");
+    if (transcript) {
+      const reply = await send(transcript, range, 'VOICE');
+      if (reply && wantsAudioReply) speakWithBrowser(reply.message, lang);
+    } else setVoiceError("BooKI couldn't hear you. Check your microphone and try again.");
   };
 
   // Every activity — quick action, chat, voice — runs on the one shared
@@ -468,7 +487,7 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
             onPress={onVoicePress}
             size="sm"
           />
-          {cloudVoice && (
+          {voiceSupported && canSpeakReplies && (
             <AudioReplyToggle enabled={wantsAudioReply} onToggle={() => setWantsAudioReply((v) => !v)} />
           )}
           <input

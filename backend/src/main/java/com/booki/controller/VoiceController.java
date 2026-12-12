@@ -37,7 +37,7 @@ public class VoiceController {
 
     @GetMapping("/api/voice/capabilities")
     public VoiceCapabilitiesResponse capabilities() {
-        return new VoiceCapabilitiesResponse(speechToText.isConfigured(), textToSpeech.isConfigured());
+        return new VoiceCapabilitiesResponse(speechToText.isAvailable(), textToSpeech.isAvailable());
     }
 
     @PostMapping(path = "/api/sessions/{id}/voice", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

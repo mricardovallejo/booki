@@ -53,7 +53,7 @@ class VoiceConversationServiceTest {
     @Test
     void transcribesThenRunsThroughEngineAsAVoiceTurn() {
         when(speechToText.transcribe(any(), anyString(), any())).thenReturn(new SpeechToTextProvider.Transcript("hola BooKI"));
-        when(textToSpeech.isConfigured()).thenReturn(true);
+        when(textToSpeech.isAvailable()).thenReturn(true);
         when(textToSpeech.synthesize(anyString(), any()))
                 .thenReturn(new TextToSpeechProvider.Speech(new byte[]{1, 2, 3}, "audio/mpeg"));
 
@@ -84,7 +84,7 @@ class VoiceConversationServiceTest {
     @Test
     void ttsNotConfiguredReturnsTextOnly() {
         when(speechToText.transcribe(any(), any(), any())).thenReturn(new SpeechToTextProvider.Transcript("hola"));
-        when(textToSpeech.isConfigured()).thenReturn(false);
+        when(textToSpeech.isAvailable()).thenReturn(false);
 
         VoiceConversationService.VoiceTurnResult result =
                 service.processTurn(USER_ID, SESSION_ID, new byte[]{9}, "audio/webm", null, true, 1, 3, null);
@@ -103,14 +103,14 @@ class VoiceConversationServiceTest {
 
         assertThat(result.replyAudio()).isNull();
         assertThat(result.botMessage().getMessage()).isEqualTo("reply");
-        verify(textToSpeech, never()).isConfigured();
+        verify(textToSpeech, never()).isAvailable();
         verify(textToSpeech, never()).synthesize(anyString(), any());
     }
 
     @Test
     void ttsFailureDegradesToTextOnly() {
         when(speechToText.transcribe(any(), any(), any())).thenReturn(new SpeechToTextProvider.Transcript("hola"));
-        when(textToSpeech.isConfigured()).thenReturn(true);
+        when(textToSpeech.isAvailable()).thenReturn(true);
         when(textToSpeech.synthesize(anyString(), any()))
                 .thenThrow(new VoiceProviderException("tts", new RuntimeException("nope")));
 

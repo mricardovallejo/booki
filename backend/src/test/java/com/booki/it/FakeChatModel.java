@@ -55,9 +55,26 @@ public class FakeChatModel implements ChatModel {
         return new ChatResponse(List.of(new Generation(new AssistantMessage(reply))));
     }
 
-    /** Tool-capable options, so a ChatClient with tools registered accepts this model. */
+    /**
+     * Tool-capable options. ChatClient reads {@code getOptions()} and only
+     * attaches the request's tools when these are {@link ToolCallingChatOptions}
+     * — as the real providers' options are.
+     */
+    @Override
+    public ChatOptions getOptions() {
+        return ToolCallingChatOptions.builder().build();
+    }
+
     @Override
     public ChatOptions getDefaultOptions() {
-        return ToolCallingChatOptions.builder().build();
+        return getOptions();
+    }
+
+    /** Names of the tools offered to the model in the last call. */
+    public List<String> lastToolNames() {
+        if (prompts.isEmpty() || !(prompts.getLast().getOptions() instanceof ToolCallingChatOptions options)) {
+            return List.of();
+        }
+        return options.getToolCallbacks().stream().map(t -> t.getToolDefinition().name()).toList();
     }
 }

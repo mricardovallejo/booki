@@ -10,11 +10,10 @@ import com.booki.domain.PageMode;
  * one of these and hand it to {@link ConversationEngine}. The engine never
  * learns whether the transport was REST, SSE or a future WebSocket.
  *
- * @param capabilityHint optional capability name (e.g. {@code "summary"}) set by
- *                       a quick-action button. When present the engine runs that
- *                       capability directly, skipping the routing model call.
- *                       When {@code null} the model decides (see
- *                       {@code CapabilityRegistry}).
+ * @param skill          optional skill key (e.g. {@code "summary"}) set by a
+ *                       quick action or a slash command: that skill's
+ *                       instructions go with this turn. When {@code null} the
+ *                       agent decides (ADR-035).
  * @param pageStart      the shared activity range — required on every turn,
  *                       plain chat included; there is exactly one range concept
  *                       in BooKI, no per-message override.
@@ -27,7 +26,7 @@ public record ConversationRequest(
         Long sessionId,
         String text,
         Message.InputType inputType,
-        String capabilityHint,
+        String skill,
         Integer pageStart,
         Integer pageEnd,
         PageMode pageMode) {
@@ -41,7 +40,7 @@ public record ConversationRequest(
         }
     }
 
-    /** Turn with no explicit capability hint — the model routes. */
+    /** Turn with no explicit skill — the agent decides. */
     public ConversationRequest(Long userId, Long sessionId, String text, Message.InputType inputType,
                                Integer pageStart, Integer pageEnd, PageMode pageMode) {
         this(userId, sessionId, text, inputType, null, pageStart, pageEnd, pageMode);

@@ -18,6 +18,7 @@ import java.util.List;
  *   file and deploying. Its API id is {@link #BOOKI_ID}: real agents start at 1,
  *   so 0 never collides.</li>
  *   <li>The guided <b>template</b> new agents start from — {@code agents/template.md}.</li>
+ *   <li>The <b>base rules</b> every agent runs under — {@code agents/base-rules.md}.</li>
  * </ul>
  *
  * Loaded once at startup: a missing file fails fast instead of at the first chat.
@@ -31,8 +32,10 @@ public class SystemAgents {
     private final String bookiContent;
     private final List<SkillKey> bookiFixedSkills;
     private final String template;
+    private final String baseRules;
 
     public SystemAgents() {
+        this.baseRules = read("agents/base-rules.md");
         this.bookiContent = read("agents/booki.md");
         this.bookiFixedSkills = AgentMarkdown.parse(bookiContent).fixedSkills();
         this.template = read("agents/template.md");
@@ -48,6 +51,11 @@ public class SystemAgents {
 
     public String template() {
         return template;
+    }
+
+    /** The fixed rules every agent runs under, before the agent's own text — never editable. */
+    public String baseRules() {
+        return baseRules;
     }
 
     public static boolean isBooki(Long agentId) {

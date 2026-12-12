@@ -43,7 +43,7 @@ public class VoiceConversationService {
     private long maxAudioBytes;
 
     public VoiceTurnResult processTurn(Long userId, Long sessionId, byte[] audio, String contentType,
-                                       String capabilityHint, boolean wantsAudioReply,
+                                       String skill, boolean wantsAudioReply,
                                        Integer pageStart, Integer pageEnd, String pageMode) {
         log.info("Voice turn received sessionId={} audioBytes={} wantsAudioReply={}",
                 sessionId, audio == null ? 0 : audio.length, wantsAudioReply);
@@ -69,7 +69,7 @@ public class VoiceConversationService {
         }
 
         ConversationResult result = conversationEngine.converse(new ConversationRequest(
-                userId, sessionId, transcript, Message.InputType.VOICE, capabilityHint, pageStart, pageEnd,
+                userId, sessionId, transcript, Message.InputType.VOICE, skill, pageStart, pageEnd,
                 PageMode.ofWire(pageMode)));
 
         // TTS is best-effort, and skippable: the text reply is already persisted

@@ -39,8 +39,13 @@ public class ActivityContentService {
     private final StorageAdapter storage;
 
     public ActivityContent resolve(Document document, AiProvider provider, int startPage, int endPage) {
+        return resolve(document, provider.supportsDocuments(), startPage, endPage);
+    }
+
+    /** Same, for the agent conversation, where the caller knows whether its provider reads PDFs. */
+    public ActivityContent resolve(Document document, boolean readsPdf, int startPage, int endPage) {
         byte[] fullPdf = readBytes(storage.get(document.getFilePath()));
-        if (provider.supportsDocuments()) {
+        if (readsPdf) {
             byte[] slice = PdfImageShrinker.shrink(slicePdf(fullPdf, startPage, endPage));
             return new ActivityContent.DocumentReference(slice, startPage, endPage);
         }

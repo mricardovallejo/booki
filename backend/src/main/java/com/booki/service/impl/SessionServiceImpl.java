@@ -187,7 +187,7 @@ public class SessionServiceImpl implements SessionService {
         // would hold a DB connection open across that call and undo that design.
         ConversationResult result = conversationEngine.converse(new ConversationRequest(
                 userId, sessionId, request.getMessage(), parseInputType(request.getInputType()),
-                request.getCapabilityHint(), request.getPageStart(), request.getPageEnd(),
+                request.getSkill(), request.getPageStart(), request.getPageEnd(),
                 PageMode.ofWire(request.getPageMode())));
         return toResponse(result.botMessage());
     }

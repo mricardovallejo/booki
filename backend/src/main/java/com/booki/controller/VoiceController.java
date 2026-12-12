@@ -44,7 +44,7 @@ public class VoiceController {
     public ResponseEntity<VoiceTurnResponse> voiceTurn(
             @PathVariable Long id,
             @RequestParam("audio") MultipartFile audio,
-            @RequestParam(value = "capabilityHint", required = false) String capabilityHint,
+            @RequestParam(value = "skill", required = false) String skill,
             @RequestParam(value = "wantsAudioReply", required = false, defaultValue = "true") boolean wantsAudioReply,
             @RequestParam("pageStart") Integer pageStart,
             @RequestParam("pageEnd") Integer pageEnd,
@@ -58,7 +58,7 @@ public class VoiceController {
         }
 
         VoiceConversationService.VoiceTurnResult result = voiceConversationService.processTurn(
-                SecurityUtil.currentUserId(), id, bytes, audio.getContentType(), capabilityHint, wantsAudioReply,
+                SecurityUtil.currentUserId(), id, bytes, audio.getContentType(), skill, wantsAudioReply,
                 pageStart, pageEnd, pageMode);
 
         VoiceTurnResponse body = new VoiceTurnResponse(

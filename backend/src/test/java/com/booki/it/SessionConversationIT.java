@@ -157,25 +157,34 @@ class SessionConversationIT extends IntegrationTestBase {
 
         FakeAiProvider.Call call = fakeAi.calls().getLast();
         assertThat(call.systemPrompt()).contains(
-                "BEGIN DOCUMENT", "Page one text about bees",
-                "Reading started on page 1", "furthest page reached is 3");
-        assertThat(call.userMessage()).isEqualTo("What are these pages about?");
+                "# Your agent: BooKI", "# Skills you always have", "## Explain (explain)",
+                "BEGIN DOCUMENT", "Page one text about bees");
+        assertThat(call.userMessage()).isEqualTo("What are these pages about?\n\n(Reply in English.)");
+        // The agent gets loadSkill as a tool.
+        assertThat(fakeChat.lastToolNames()).containsExactly("loadSkill");
     }
 
     @Test
-    void quickActionHintRunsCapabilityWithoutRouting() {
+    void requestedSkillTravelsWithTheTurnAndIsRecorded() {
         AuthData user = register(uniqueEmail("hint"));
         Long sessionId = createSession(user, uploadThreePageDocument(user), 1, 3);
 
         MessageRequest message = new MessageRequest();
-        message.setMessage("Ask me something");
-        message.setCapabilityHint("quiz");
+        message.setMessage("/resumen");
+        message.setSkill("summary");
         message.setPageStart(1);
         message.setPageEnd(3);
         ResponseEntity<MessageResponse> reply = rest.exchange("/api/sessions/" + sessionId + "/messages", HttpMethod.POST,
                 new HttpEntity<>(message, auth(user.token())), MessageResponse.class);
 
-        assertThat(reply.getBody().getMessage()).isEqualTo("What is the main idea of this page?");
+        assertThat(reply.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(fakeAi.calls().getLast().userMessage())
+                .startsWith("/resumen").contains("Use your Summary skill", "Condense the supplied pages");
+
+        message.setSkill("dance");
+        assertThat(rest.exchange("/api/sessions/" + sessionId + "/messages", HttpMethod.POST,
+                new HttpEntity<>(message, auth(user.token())), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
     @Test
@@ -229,7 +238,7 @@ class SessionConversationIT extends IntegrationTestBase {
 
         MessageRequest conversationalQuiz = new MessageRequest();
         conversationalQuiz.setMessage("Quiz me on pages 2 to 3");
-        conversationalQuiz.setCapabilityHint("quiz");
+        conversationalQuiz.setSkill("quiz");
         conversationalQuiz.setPageStart(2);
         conversationalQuiz.setPageEnd(3);
         rest.exchange("/api/sessions/" + sessionId + "/messages", HttpMethod.POST,

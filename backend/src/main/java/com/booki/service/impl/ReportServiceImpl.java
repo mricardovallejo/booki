@@ -13,8 +13,13 @@ import com.booki.domain.Message;
 import com.booki.domain.PageMode;
 import com.booki.domain.QuizAttempt;
 import com.booki.domain.QuizRequest;
-import com.booki.domain.AppProfileSlotKey;
-import com.booki.prompt.PromptAssembler;
+import com.booki.agent.AgentCall;
+import com.booki.agent.AgentChatClients;
+import com.booki.agent.AgentPromptBuilder;
+import com.booki.agent.SkillCatalog;
+import com.booki.conversation.ConversationFailedException;
+import com.booki.domain.AgentSnapshot;
+import java.util.function.Consumer;
 import com.booki.domain.SentReport;
 import com.booki.domain.Session;
 import com.booki.email.EmailList;
@@ -65,7 +70,10 @@ public class ReportServiceImpl implements ReportService {
     private final PdfReportBuilder pdfReportBuilder;
     private final com.booki.service.AgentService agentService;
     private final AiProviderRegistry aiProviderRegistry;
-    private final PromptAssembler promptAssembler;
+    private final AgentChatClients chatClients;
+    private final AgentCall agentCall;
+    private final AgentPromptBuilder promptBuilder;
+    private final SkillCatalog skillCatalog;
     private final PageRangeResolver pageRangeResolver;
     private final StorageAdapter storage;
     private final ReportEmailSender emailSender;
@@ -223,37 +231,36 @@ public class ReportServiceImpl implements ReportService {
                               SummaryStreamListener listener) {
         Session session = findOwned(userId, sessionId);
         SummaryJob job = prepareSummary(session, request);
-        SummaryPrompt prompt = buildSummaryPrompt(session, request.getLengthPages(), request.getPrompt(), job.content(), true);
+        AgentSnapshot agent = agentService.effectiveSnapshot(session);
+        SummaryPrompt prompt = buildSummaryPrompt(session, agent, request.getLengthPages(), request.getPrompt(), job.content(), true);
         String heading = summaryHeading(session, job);
 
         listener.onStart();
         listener.onDelta(heading);
         StringBuilder written = new StringBuilder(heading);
+        Consumer<String> deliver = text -> {
+            written.append(text);
+            listener.onDelta(text);
+        };
 
-        activityContentService.converseLong(job.provider(), job.content(), prompt.system(), List.of(), prompt.instruction(),
-                new StreamingAiProvider.TokenStream() {
-                    @Override
-                    public void onDelta(String text) {
-                        written.append(text);
-                        listener.onDelta(text);
-                    }
-
-                    @Override
-                    public void onComplete(String fullText) {
-                        finishSummary(session, request, job, written.toString(), listener);
-                    }
-
-                    @Override
-                    public void onError(RuntimeException error) {
-                        if (written.length() == heading.length()) {
-                            listener.onFailed(summaryFailureMessage(error));
-                            return;
-                        }
-                        // Part of it arrived. Keep it, clearly marked, rather than lose what was paid for.
-                        onDelta(AiProvider.CUT_OFF_NOTICE);
-                        finishSummary(session, request, job, written.toString(), listener);
-                    }
-                });
+        // The summary skill, written by the session's agent (ADR-035): same
+        // instructions as /resumen in the chat, streamed through Spring AI.
+        try {
+            AgentCall.StreamEnd end = agentCall.stream("summary", job.chatProvider(), session.getId(), agent.getName(),
+                    prompt.system(), List.of(), prompt.instruction(), job.content(), deliver);
+            if (end.truncated()) {
+                // Ran out of output budget: say so in the text itself (chat, PDF, later turns).
+                deliver.accept(AiProvider.CUT_OFF_NOTICE);
+            }
+        } catch (ConversationFailedException e) {
+            if (written.length() == heading.length()) {
+                listener.onFailed(summaryFailureMessage(e.getCause() instanceof RuntimeException cause ? cause : e));
+                return;
+            }
+            // Part of it arrived. Keep it, clearly marked, rather than lose what was paid for.
+            deliver.accept(AiProvider.CUT_OFF_NOTICE);
+        }
+        finishSummary(session, request, job, written.toString(), listener);
     }
 
     private void finishSummary(Session session, GenerateSummaryRequest request, SummaryJob job, String streamed,
@@ -289,8 +296,14 @@ public class ReportServiceImpl implements ReportService {
                 : "The reading assistant is temporarily unavailable. Please try again in a moment.";
     }
 
-    /** Everything a summary needs, validated up front, before any model call or any byte of a stream. */
-    private record SummaryJob(int startPage, int endPage, AiProvider provider, ActivityContent content, String email) {
+    /**
+     * Everything a summary needs, validated up front, before any model call or
+     * any byte of a stream. {@code chatProvider} writes the summary (Spring AI);
+     * {@code provider} is only used to place figures, which stays on the
+     * provider classes like pagination detection.
+     */
+    private record SummaryJob(int startPage, int endPage, String chatProvider, AiProvider provider,
+                              ActivityContent content, String email) {
     }
 
     private SummaryJob prepareSummary(Session session, GenerateSummaryRequest request) {
@@ -305,19 +318,21 @@ public class ReportServiceImpl implements ReportService {
             throw new IllegalArgumentException("A summary can cover up to " + MAX_SUMMARY_PAGES + " pages at a time.");
         }
 
+        String chatProvider = chatClients.resolveName(session.getAiProvider());
         AiProvider provider = aiProviderRegistry.get(session.getAiProvider());
-        ActivityContent content = activityContentService.resolve(session.getDocument(), provider, range.start(), range.end());
+        ActivityContent content = activityContentService.resolve(session.getDocument(),
+                chatClients.readsPdf(chatProvider), range.start(), range.end());
         if (content instanceof ActivityContent.DocumentReference doc && doc.pdfBytes().length > MAX_SUMMARY_PDF_BYTES) {
             throw new IllegalArgumentException("These pages are too large to read at once ("
                     + doc.pdfBytes().length / (1024 * 1024) + " MB). Please choose fewer pages.");
         }
-        return new SummaryJob(range.start(), range.end(), provider, content, email);
+        return new SummaryJob(range.start(), range.end(), chatProvider, provider, content, email);
     }
 
     /** Opens the saved text, so later chat turns know which pages this summary covers. */
     private String summaryHeading(Session session, SummaryJob job) {
         String heading = SUMMARY_HEADING.getOrDefault(
-                promptAssembler.resolveLanguage(session.getLanguage()), SUMMARY_HEADING.get("en"));
+                session.getLanguage(), SUMMARY_HEADING.get("en"));
         return "## " + heading + " (" + job.startPage() + "–" + job.endPage() + ")\n\n";
     }
 
@@ -396,11 +411,15 @@ public class ReportServiceImpl implements ReportService {
     private record SummaryPrompt(String system, String instruction) {
     }
 
-    private SummaryPrompt buildSummaryPrompt(Session session, Integer lengthPages, String customPrompt,
+    /**
+     * The summary skill's prompt: the session agent with the skill's
+     * instructions and the pages in the system prompt; the discussion so far and
+     * this request's options (length, custom request, figures) in the
+     * instruction. The page limit bounds the pages, so they're never trimmed:
+     * dropping part would silently summarize only some of them.
+     */
+    private SummaryPrompt buildSummaryPrompt(Session session, AgentSnapshot agent, Integer lengthPages, String customPrompt,
                                              ActivityContent content, boolean withFigures) {
-        // The page limit bounds this, so the text is never trimmed: dropping part
-        // of it would silently produce a summary of only some of the pages.
-        String bookExcerpt = activityContentService.documentTextFor(content);
 
         int messageCount = lengthPages == null ? SUMMARY_DISCUSSION_MESSAGES : Math.min(40, Math.max(2, lengthPages * 4));
         List<Message> sessionMessages = messageRepository.findBySessionIdOrderByCreatedAtAsc(session.getId());
@@ -413,11 +432,11 @@ public class ReportServiceImpl implements ReportService {
                         .reduce((a, b) -> a + " | " + b)
                         .orElse("");
 
-        String contextText = "BOOK EXCERPT:\n" + bookExcerpt + "\n\nDISCUSSION SO FAR:\n" + discussion;
-        String systemPrompt = promptAssembler.forFunction(
-                session, AppProfileSlotKey.FN_SUMMARY, session.getDifficulty(), contextText);
+        String systemPrompt = promptBuilder.taskSystem(session, agent, content, "Summary",
+                skillCatalog.get(SkillKey.SUMMARY).instructions());
 
-        StringBuilder instruction = new StringBuilder("Write the summary now, from the excerpt and discussion above.");
+        StringBuilder instruction = new StringBuilder("DISCUSSION SO FAR:\n").append(discussion)
+                .append("\n\nWrite the summary now, from the pages and the discussion so far.");
         if (lengthPages != null) {
             int pages = Math.min(10, Math.max(1, lengthPages));
             instruction.append(" Make it about ").append(pages).append(" page(s) long (roughly ")
@@ -437,6 +456,7 @@ public class ReportServiceImpl implements ReportService {
                     .append(maxFigures)
                     .append(" and only real figures from the pages, never decoration.");
         }
+        instruction.append("\n\n").append(AgentPromptBuilder.languageReminder(session));
         return new SummaryPrompt(systemPrompt, instruction.toString());
     }
 

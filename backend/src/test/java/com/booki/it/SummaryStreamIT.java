@@ -50,7 +50,9 @@ class SummaryStreamIT extends IntegrationTestBase {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getContentType().toString()).startsWith("text/event-stream");
         assertThat(response.getBody())
-                .contains("event: start", "event: delta", "Summary of the pages.", "event: done", "\"cutOff\":false");
+                .contains("event: start", "event: delta", "event: done", "\"cutOff\":false");
+        // Streamed in pieces, as they're generated — not one block at the end.
+        assertThat(response.getBody().split("event: delta").length - 1).isGreaterThan(2);
         assertThat(messages(user, sessionId).getLast().get("message").toString())
                 .startsWith("## Summary (1–3)").contains("Summary of the pages.");
     }

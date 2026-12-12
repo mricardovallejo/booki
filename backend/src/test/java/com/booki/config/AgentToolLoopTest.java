@@ -1,6 +1,8 @@
 package com.booki.config;
 
+import com.booki.agent.AgentCall;
 import com.booki.agent.AgentChatClients;
+import com.booki.ai.ActivityContent;
 import com.booki.agent.SkillCatalog;
 import com.booki.agent.SkillTools;
 import com.booki.domain.SkillKey;
@@ -99,12 +101,16 @@ class AgentToolLoopTest {
 
     /** Serves the given replies in order on {@code path}, recording every request body. */
     private String stub(String path, List<String> requests, String... replies) throws Exception {
+        return stub(path, "application/json", requests, replies);
+    }
+
+    private String stub(String path, String contentType, List<String> requests, String... replies) throws Exception {
         Queue<String> queue = new ConcurrentLinkedQueue<>(List.of(replies));
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext(path, exchange -> {
             requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] body = queue.remove().getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.getResponseHeaders().add("Content-Type", contentType);
             exchange.sendResponseHeaders(200, body.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(body);
@@ -137,5 +143,51 @@ class AgentToolLoopTest {
                 .contains("\"cache_control\"", "ephemeral");     // prompt-caching breakpoints
         assertThat(requests.get(1)).contains("tool_result", "Condense the supplied pages");
         assertThat(tools.firstLoaded()).isEqualTo(SkillKey.SUMMARY);
+    }
+
+    private static final String CLAUDE_STREAM_CUT_OFF = """
+            event: message_start
+            data: {"type":"message_start","message":{"id":"msg_s","type":"message","role":"assistant","model":"stub","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}
+
+            event: content_block_start
+            data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"## Bees\\n"}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"- hexagons"}}
+
+            event: content_block_stop
+            data: {"type":"content_block_stop","index":0}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"max_tokens","stop_sequence":null},"usage":{"output_tokens":2}}
+
+            event: message_stop
+            data: {"type":"message_stop"}
+
+            """;
+
+    @Test
+    void claudeStreamsALongReplyWithTheBigBudgetAndFlagsTruncation() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        String baseUrl = stub("/v1/messages", "text/event-stream", requests, CLAUDE_STREAM_CUT_OFF);
+        ChatModel model = new AiClientsConfig().claudeChatModel("test-key", baseUrl, "claude-stub");
+        AgentCall agentCall = new AgentCall(new AgentChatClients(Map.of("claudeChatModel", model), "claude"));
+
+        List<String> chunks = new CopyOnWriteArrayList<>();
+        AgentCall.StreamEnd end = agentCall.stream("summary", "claude", 7L, "BooKI",
+                "You are BooKI. " + "Stable rules. ".repeat(200), List.of(), "Write the summary now.",
+                new ActivityContent.PlainText("Bees build hexagons."), chunks::add);
+
+        assertThat(String.join("", chunks)).isEqualTo("## Bees\n- hexagons");
+        assertThat(chunks).hasSizeGreaterThan(1);                      // delivered as generated
+        assertThat(end.truncated()).isTrue();                          // stop_reason max_tokens
+        assertThat(requests.get(0))
+                .contains("\"stream\":true")
+                .contains("\"max_tokens\":32000")                       // long-reply budget, not the chat one
+                .contains("\"model\":\"claude-stub\"")                  // defaults survive the per-request options
+                .contains("\"cache_control\"");                         // ...and so does prompt caching
     }
 }

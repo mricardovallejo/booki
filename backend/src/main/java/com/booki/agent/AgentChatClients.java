@@ -2,7 +2,10 @@ package com.booki.agent;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.anthropic.AnthropicChatModel;
+import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +36,10 @@ public class AgentChatClients {
     private final Map<String, ChatClient> clients = new TreeMap<>();
     /** OpenAI and Kimi: automatic prefix caching, helped by a per-session cache key. */
     private final Set<String> openAiCompatible = new HashSet<>();
+    private final Set<String> anthropic = new HashSet<>();
+
+    /** Output budget for a long reply (a summary of many pages) — chat replies keep the model default. */
+    public static final int LONG_REPLY_MAX_TOKENS = 32000;
     private final String defaultProvider;
 
     public AgentChatClients(Map<String, ChatModel> chatModels,
@@ -42,6 +49,9 @@ public class AgentChatClients {
             clients.put(key, ChatClient.builder(model).build());
             if (model instanceof OpenAiChatModel) {
                 openAiCompatible.add(key);
+            }
+            if (model instanceof AnthropicChatModel) {
+                anthropic.add(key);
             }
         });
         this.defaultProvider = defaultProvider;
@@ -72,6 +82,24 @@ public class AgentChatClients {
             return Optional.empty();
         }
         return Optional.of(OpenAiChatOptions.builder().promptCacheKey("booki-session-" + sessionId));
+    }
+
+    /**
+     * Per-request options for a long reply: the larger output budget, plus the
+     * cache key where the provider takes one. Empty for providers that keep
+     * their defaults (Ollama, test fakes).
+     */
+    public Optional<ChatOptions.Builder<?>> longReplyOptions(String requested, Long sessionId) {
+        String name = resolveName(requested);
+        if (openAiCompatible.contains(name)) {
+            return Optional.of(OpenAiChatOptions.builder()
+                    .promptCacheKey("booki-session-" + sessionId)
+                    .maxTokens(LONG_REPLY_MAX_TOKENS));
+        }
+        if (anthropic.contains(name)) {
+            return Optional.of(AnthropicChatOptions.builder().maxTokens(LONG_REPLY_MAX_TOKENS));
+        }
+        return Optional.empty();
     }
 
     public boolean readsPdf(String requested) {

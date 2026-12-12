@@ -5,12 +5,14 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,6 +43,31 @@ public class FakeChatModel implements ChatModel {
 
     @Override
     public ChatResponse call(Prompt prompt) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(reply(prompt)))));
+    }
+
+    /**
+     * The same reply in two chunks. A scripted reply ending with
+     * {@link AiProvider#CUT_OFF_NOTICE} is streamed without it and finishes
+     * with reason {@code max_tokens}, as a real provider does when it runs out
+     * of output budget — so the backend's own truncation handling runs.
+     */
+    @Override
+    public Flux<ChatResponse> stream(Prompt prompt) {
+        String reply = reply(prompt);
+        String finish = "end_turn";
+        if (reply.endsWith(AiProvider.CUT_OFF_NOTICE)) {
+            reply = reply.substring(0, reply.length() - AiProvider.CUT_OFF_NOTICE.length());
+            finish = "max_tokens";
+        }
+        int half = reply.length() / 2;
+        ChatResponse first = new ChatResponse(List.of(new Generation(new AssistantMessage(reply.substring(0, half)))));
+        ChatResponse last = new ChatResponse(List.of(new Generation(new AssistantMessage(reply.substring(half)),
+                ChatGenerationMetadata.builder().finishReason(finish).build())));
+        return Flux.just(first, last);
+    }
+
+    private String reply(Prompt prompt) {
         prompts.add(prompt);
         String system = prompt.getSystemMessages().stream().map(Message::getText)
                 .reduce((a, b) -> a + "\n\n" + b).orElse("");
@@ -51,8 +78,7 @@ public class FakeChatModel implements ChatModel {
         for (Message m : conversation.subList(0, Math.max(0, conversation.size() - 1))) {
             history.add(new AiProvider.Message(m.getMessageType() == MessageType.USER ? "user" : "assistant", m.getText()));
         }
-        String reply = delegate.converse(system, history, last.getText());
-        return new ChatResponse(List.of(new Generation(new AssistantMessage(reply))));
+        return delegate.converse(system, history, last.getText());
     }
 
     /**

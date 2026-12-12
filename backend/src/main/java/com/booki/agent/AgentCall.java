@@ -9,6 +9,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.FinishReasonCategory;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -19,6 +20,10 @@ import org.springframework.util.MimeType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * The one way BooKI calls its agent (ADR-035) — the chat and the quiz skill
@@ -77,6 +82,64 @@ public class AgentCall {
                 agentName, System.currentTimeMillis() - startedAt,
                 usage == null ? "-" : usage.getPromptTokens(), usage == null ? "-" : usage.getNativeUsage());
         return answer;
+    }
+
+    /** How a streamed reply ended. */
+    public record StreamEnd(boolean truncated, Usage usage) {
+    }
+
+    private static final Set<String> TRUNCATION_REASONS = Set.of("max_tokens", "length", "MAX_TOKENS", "LENGTH");
+
+    /**
+     * Like {@link #call}, for a long reply written as it is generated (a
+     * summary): no tools, the long-reply output budget, and every text chunk
+     * handed to {@code onDelta} as it arrives. Runs on the caller's thread and
+     * returns when the reply is complete.
+     *
+     * @return whether the model stopped because it ran out of output budget
+     * @throws ConversationFailedException on any provider failure — chunks
+     *         already delivered stay delivered; the caller decides what to keep
+     */
+    public StreamEnd stream(String what, String provider, Long sessionId, String agentName, String system,
+                            List<Message> history, String user, ActivityContent content, Consumer<String> onDelta) {
+        List<Message> messages = assemble(system, history, user, content);
+        long startedAt = System.currentTimeMillis();
+        AtomicBoolean truncated = new AtomicBoolean();
+        AtomicReference<Usage> usage = new AtomicReference<>();
+        try {
+            ChatClient.ChatClientRequestSpec spec = chatClients.get(provider).prompt(new Prompt(messages));
+            chatClients.longReplyOptions(provider, sessionId).ifPresent(spec::options);
+            spec.stream().chatResponse()
+                    .doOnNext(chunk -> {
+                        if (chunk.getResult() == null) {
+                            return;
+                        }
+                        String text = chunk.getResult().getOutput().getText();
+                        if (text != null && !text.isEmpty()) {
+                            onDelta.accept(text);
+                        }
+                        var metadata = chunk.getResult().getMetadata();
+                        if (metadata.getFinishReasonCategory() == FinishReasonCategory.TRUNCATED
+                                || TRUNCATION_REASONS.contains(String.valueOf(metadata.getFinishReason()))) {
+                            truncated.set(true);
+                        }
+                        if (chunk.getMetadata() != null && chunk.getMetadata().getUsage() != null
+                                && chunk.getMetadata().getUsage().getPromptTokens() != null
+                                && chunk.getMetadata().getUsage().getPromptTokens() > 0) {
+                            usage.set(chunk.getMetadata().getUsage());
+                        }
+                    })
+                    .blockLast();
+        } catch (RuntimeException e) {
+            log.error("agent.stream failed what={} provider={} agent={} durationMs={} cause={}", what, provider,
+                    agentName, System.currentTimeMillis() - startedAt, OutboundHttp.describeFailure(e));
+            throw new ConversationFailedException(UNAVAILABLE, e);
+        }
+        Usage u = usage.get();
+        log.info("agent.stream ok what={} provider={} agent={} durationMs={} truncated={} inputTokens={} native={}",
+                what, provider, agentName, System.currentTimeMillis() - startedAt, truncated.get(),
+                u == null ? "-" : u.getPromptTokens(), u == null ? "-" : u.getNativeUsage());
+        return new StreamEnd(truncated.get(), u);
     }
 
     /**

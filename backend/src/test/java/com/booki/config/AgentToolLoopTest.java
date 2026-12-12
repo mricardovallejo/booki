@@ -7,22 +7,29 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.content.Media;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.util.MimeType;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The real tool loop, end to end, with no API key: the OpenAI-compatible model
- * BooKI uses for OpenAI and Kimi, pointed at a local stub of the Chat
- * Completions API. The stub first asks for {@code loadSkill("summary")}, then
- * answers; Spring AI must run the tool and send its result back.
+ * The real tool loop, end to end, with no API key: BooKI's own Claude and
+ * OpenAI-compatible (OpenAI, Kimi) models, pointed at a local stub of each
+ * provider's HTTP API. The stub first asks for {@code loadSkill("summary")},
+ * then answers; Spring AI must run the tool and send its result back.
  */
 class AgentToolLoopTest {
 
@@ -72,6 +79,55 @@ class AgentToolLoopTest {
         assertThat(requests).hasSize(2);
         assertThat(requests.get(0)).contains("\"loadSkill\"");                 // tool offered with its schema
         assertThat(requests.get(1)).contains("Condense the supplied pages");   // tool result sent back
+        assertThat(tools.firstLoaded()).isEqualTo(SkillKey.SUMMARY);
+    }
+
+    private static final String CLAUDE_TOOL_USE = """
+            {"id":"msg_1","type":"message","role":"assistant","model":"stub",
+             "content":[{"type":"tool_use","id":"toolu_1","name":"loadSkill","input":{"skill":"summary"}}],
+             "stop_reason":"tool_use","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}""";
+    private static final String CLAUDE_ANSWER = """
+            {"id":"msg_2","type":"message","role":"assistant","model":"stub",
+             "content":[{"type":"text","text":"Dense notes."}],
+             "stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}""";
+
+    /** Serves the given replies in order on {@code path}, recording every request body. */
+    private String stub(String path, List<String> requests, String... replies) throws Exception {
+        Queue<String> queue = new ConcurrentLinkedQueue<>(List.of(replies));
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(path, exchange -> {
+            requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = queue.remove().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @Test
+    void claudeCallsLoadSkillAndReadsTheAttachedPdf() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        String baseUrl = stub("/v1/messages", requests, CLAUDE_TOOL_USE, CLAUDE_ANSWER);
+
+        ChatModel model = new AiClientsConfig().claudeChatModel("test-key", baseUrl, "claude-stub");
+        SkillTools tools = new SkillTools(new SkillCatalog());
+        UserMessage withPdf = UserMessage.builder().text("Summarize")
+                .media(new Media(MimeType.valueOf("application/pdf"), new ByteArrayResource("%PDF-1.4 stub".getBytes())))
+                .build();
+
+        String answer = ChatClient.builder(model).build()
+                .prompt(new Prompt(List.of(withPdf))).tools(tools).call().content();
+
+        assertThat(answer).isEqualTo("Dense notes.");
+        assertThat(requests).hasSize(2);
+        assertThat(requests.get(0))
+                .contains("\"loadSkill\"")                      // tool offered
+                .contains("\"document\"", "application/pdf");   // the range travels as a PDF document block
+        assertThat(requests.get(1)).contains("tool_result", "Condense the supplied pages");
         assertThat(tools.firstLoaded()).isEqualTo(SkillKey.SUMMARY);
     }
 }

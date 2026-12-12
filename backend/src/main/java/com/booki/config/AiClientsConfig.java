@@ -36,17 +36,20 @@ public class AiClientsConfig {
     /** Placeholder so clients can be built without a key; the provider answers 401. */
     private static final String MISSING_KEY = "missing-api-key";
 
+    /** {@code base-url} is blank in every real setup; tests point it at a local stub. */
     @Bean
     ChatModel claudeChatModel(@Value("${booki.ai.claude.api-key:}") String apiKey,
+                              @Value("${booki.ai.claude.base-url:}") String baseUrl,
                               @Value("${booki.ai.claude.model}") String model) {
-        return AnthropicChatModel.builder()
-                .options(AnthropicChatOptions.builder()
-                        .apiKey(keyOrPlaceholder(apiKey))
-                        .model(model)
-                        .maxTokens(CHAT_MAX_TOKENS)
-                        .timeout(TIMEOUT)
-                        .build())
-                .build();
+        AnthropicChatOptions.Builder options = AnthropicChatOptions.builder()
+                .apiKey(keyOrPlaceholder(apiKey))
+                .model(model)
+                .maxTokens(CHAT_MAX_TOKENS)
+                .timeout(TIMEOUT);
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            options.baseUrl(baseUrl);
+        }
+        return AnthropicChatModel.builder().options(options.build()).build();
     }
 
     @Bean

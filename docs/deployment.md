@@ -427,6 +427,46 @@ deploy workflow.
     `VITE_API_BASE_URL=<backend-url>/api`, then `firebase deploy --only hosting`
     (config in `frontend/firebase.json`, SPA rewrite to `index.html`).
   - Auth: the one `GCP_SA_KEY` JSON key for both `gcloud` and `firebase-tools`.
+- **`.github/workflows/deploy-preview.yml`** — deploys a branch next to
+  production, never over it. Runs on push to the branches listed in its `on:`
+  (today `BookiAgentic`) or by hand (*Actions → Deploy (preview) → Run
+  workflow*, pick any branch). See "Preview deploys" below.
+
+### Preview deploys
+
+Each branch gets its own environment:
+
+| Piece | Production (`deploy.yml`) | Preview (`deploy-preview.yml`) |
+|---|---|---|
+| Backend | Cloud Run `booki-backend` | Cloud Run `booki-backend-<branch>` (min 0, max 1 instance) |
+| Frontend | Firebase live site | Firebase preview channel `<branch>`, expires after 30 days without a deploy |
+| Database | `DB_*` secrets | `PREVIEW_DB_*` secrets — a **Neon branch** |
+| Files | `S3_BUCKET` | `PREVIEW_S3_BUCKET`, or `S3_BUCKET` if unset |
+
+Setup, once:
+
+1. In Neon, create a branch of the production database (e.g. `preview`). It's
+   an instant copy; the preview's migrations (V2, V3) run on the copy only.
+2. Add repository secrets with that branch's connection: `PREVIEW_DB_HOST`,
+   `PREVIEW_DB_NAME`, `PREVIEW_DB_USER`, `PREVIEW_DB_PASSWORD` (and
+   `PREVIEW_DB_PORT` only if it differs from `DB_PORT`). The other secrets are
+   shared with production.
+3. Push to the branch, or run the workflow by hand. The URLs show in the run's
+   summary.
+
+Safeguards: the workflow refuses `main`, refuses to run without the
+`PREVIEW_DB_*` secrets, and refuses a `PREVIEW_DB_*` that equals the
+production database. After deploying, it sets the preview backend's
+`CORS_ALLOWED_ORIGINS` and `APP_URL` to the channel URL.
+
+**Files caveat:** with no `PREVIEW_S3_BUCKET`, the preview shares production's
+bucket: the copied documents open normally, but **deleting a document in the
+preview deletes its PDF in production too**. Don't delete copied documents
+there, or set `PREVIEW_S3_BUCKET` (then copied documents won't find their files;
+upload new ones).
+
+Cleanup: `gcloud run services delete booki-backend-<branch> --region <region>`
+and delete the Neon branch. The channel expires on its own.
 
 Flyway runs at startup — fine with one instance (`min-instances 1`, and Cloud
 Run won't run two at this traffic); with 2+ it locks and the others wait.

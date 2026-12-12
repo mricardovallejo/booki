@@ -20,6 +20,8 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.beans.factory.annotation.Value;
@@ -105,13 +107,16 @@ public class ConversationEngine {
         SkillTools tools = new SkillTools(skillCatalog);
         long startedAt = System.currentTimeMillis();
         String answer;
+        Usage usage = null;
         try {
             // A Prompt built from Message objects is sent as is. Passing the text
             // through .system(String)/.user(String) would run it through the template
             // engine, and a "{" in a PDF or an agent would break rendering.
             ChatClient.ChatClientRequestSpec call = chatClients.get(provider).prompt(new Prompt(messages)).tools(tools);
             chatClients.cacheOptions(provider, session.getId()).ifPresent(call::options);
-            answer = call.call().content();
+            ChatResponse response = call.call().chatResponse();
+            answer = response == null || response.getResult() == null ? null : response.getResult().getOutput().getText();
+            usage = response == null ? null : response.getMetadata().getUsage();
         } catch (RuntimeException e) {
             log.error("agent.call failed provider={} agent={} durationMs={} cause={}", provider, agent.getName(),
                     System.currentTimeMillis() - startedAt, OutboundHttp.describeFailure(e));
@@ -122,8 +127,11 @@ public class ConversationEngine {
             throw new ConversationFailedException(UNAVAILABLE, new IllegalStateException("Empty reply from " + provider));
         }
         SkillKey usedSkill = requestedSkill != null ? requestedSkill : tools.firstLoaded();
-        log.info("agent.call ok provider={} agent={} skill={} durationMs={}", provider, agent.getName(),
-                usedSkill == null ? "-" : usedSkill.wire(), System.currentTimeMillis() - startedAt);
+        // native= is the provider's own usage: look for cache_read_input_tokens (Claude) or
+        // cached_tokens (OpenAI/Kimi) growing from the second turn on — that's the cache working.
+        log.info("agent.call ok provider={} agent={} skill={} durationMs={} inputTokens={} native={}", provider,
+                agent.getName(), usedSkill == null ? "-" : usedSkill.wire(), System.currentTimeMillis() - startedAt,
+                usage == null ? "-" : usage.getPromptTokens(), usage == null ? "-" : usage.getNativeUsage());
 
         Message botMessage = persist(session, Message.Speaker.BOOKI, Message.InputType.TEXT, answer, usedSkill);
         return new ConversationResult(userMessage, botMessage);

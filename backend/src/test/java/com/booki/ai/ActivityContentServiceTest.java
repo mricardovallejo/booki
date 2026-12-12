@@ -62,7 +62,7 @@ class ActivityContentServiceTest {
     }
 
     @Test
-    void requestingTheSameRangeTwiceSlicesFreshEachTimeRatherThanCachingAReference() throws IOException {
+    void requestingTheSameRangeTwiceSlicesFreshButProducesIdenticalBytes() throws IOException {
         byte[] threePages = pdfWithPages(3);
         StorageAdapter storage = mock(StorageAdapter.class);
         when(storage.get(eq("documents/x.pdf"))).thenAnswer(inv -> new ByteArrayResource(threePages));
@@ -77,15 +77,13 @@ class ActivityContentServiceTest {
         byte[] first = ((ActivityContent.DocumentReference) service.resolve(document, provider, 1, 1)).pdfBytes();
         byte[] second = ((ActivityContent.DocumentReference) service.resolve(document, provider, 1, 1)).pdfBytes();
 
-        // Same requested range -> no shared object (freshly cut both times, no
-        // upload/id caching left anywhere for this to reuse across calls) —
-        // and equivalent CONTENT (PDFBox stamps a fresh creation timestamp into
-        // each save, so the raw bytes legitimately differ even for identical pages).
+        // Same requested range -> freshly cut both times (no shared object, no
+        // upload/id caching left anywhere to reuse), but byte-identical: the PDF
+        // is part of the prompt-cache prefix, and one changed byte (PDFBox's
+        // clock-seeded trailer /ID) made Claude re-write the pages and history
+        // on every turn.
         assertThat(first).isNotSameAs(second);
-        try (PDDocument a = Loader.loadPDF(first); PDDocument b = Loader.loadPDF(second)) {
-            assertThat(a.getNumberOfPages()).isEqualTo(b.getNumberOfPages()).isEqualTo(1);
-            assertThat(new PDFTextStripper().getText(a)).isEqualTo(new PDFTextStripper().getText(b));
-        }
+        assertThat(first).isEqualTo(second);
     }
 
     @Test

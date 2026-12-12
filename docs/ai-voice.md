@@ -1,65 +1,71 @@
 # AI and voice in BooKI
 
-> **Agentic rework (ADR-035, branch `BookiAgentic`).** The target: a session
-> runs one agent that picks skills, on Spring AI `ChatClient`s, with a prompt
-> ordered for prompt caching (`docs/prompts.md`). Voice keeps the same
-> pipeline. Sections below marked *today* describe the current Spring code.
+> **Agentic (ADR-035, branch `BookiAgentic`).** A session runs one agent that
+> picks skills, on Spring AI `ChatClient`s, with a prompt ordered for prompt
+> caching. The prompt design is in `docs/prompts.md`; the classes are in
+> `docs/backend.md`. Voice uses the same pipeline as text.
 
 ## Conversation architecture
 
-Text, quick-action buttons and voice all converge on one **`ConversationEngine`**
-(`com.booki.conversation`). It owns every conversational turn:
+Text, quick-action buttons, slash commands and voice all converge on one
+**`ConversationEngine.converse`** (`com.booki.conversation`):
 
 1. resolve + ownership-check the `Session`;
-2. build the recent-history window (most recent N messages, chronological order —
-   `booki.conversation.history-window`, default 20);
-3. persist the user turn (`Message`, `InputType.TEXT` or `VOICE`);
-4. assemble the system prompt via `PromptAssembler` (`docs/prompts.md`) plus the
-   current page and up to seven preceding pages, or an explicitly written range
-   of up to 20 document pages. The result is capped at
-   `booki.conversation.max-context-chars` (24000);
-5. call the session's `AiProvider`;
-6. persist BooKI's reply, or raise a controlled error.
+2. read the recent history (most recent 20 messages, chronological —
+   `booki.conversation.history-window`) *before* storing the new turn;
+3. persist the user turn (`Message`, `InputType.TEXT` or `VOICE`, with the
+   requested `skill`);
+4. resolve the activity range (`pageStart`/`pageEnd`, required on every turn,
+   ADR-026) into a PDF slice (Claude, OpenAI) or extracted text (Kimi,
+   Ollama) — `ActivityContentService`, ADR-025/028;
+5. build the prompt from the session's agent snapshot (`AgentPromptBuilder`)
+   and call the model through `AgentCall`, with the `loadSkill` and
+   `gradeQuizAnswer` tools;
+6. persist BooKI's reply with the skill it used, or raise a controlled error.
 
-The engine knows nothing about transport (REST / SSE / WebSocket). Today the
-transports are `POST /api/sessions/{id}/messages` (text) and
-`POST /api/sessions/{id}/voice` (audio).
+The engine knows nothing about transport. The transports are
+`POST /api/sessions/{id}/messages` (text) and `POST /api/sessions/{id}/voice`
+(audio).
 
-### The system prompt
+### The prompt
 
-Voice runs through the exact same prompt as text. Target: base rules → the
-session's agent snapshot → fixed skills → index of on-demand skills → the
-document section (today: the core plus the session's profile layers and slots) (the real PDF for Claude/OpenAI, plain text for Kimi/Ollama). Voice
-turns also carry the required activity `pageStart`/`pageEnd`, same as text
-(ADR-026). See `docs/prompts.md`.
-
-Chat, the skills, and standalone quiz/summary generation all use this same
-builder.
+Voice runs through the exact same prompt as text: base rules → the session's
+agent → fixed skills → index of the other skills → session language and
+document → (text providers) the fenced pages; then, for PDF providers, the PDF
+as the first user message; then the history; then the reader's turn ending with
+"(Reply in <language>.)". See `docs/prompts.md` → "How the prompt is built".
 
 ## AI providers
 
-*Target:* the same four providers through Spring AI — one `ChatClient` per
-provider, built once, with the skills as default tools, the chat memory advisor
-and (Claude) prompt-caching options. Kimi uses the OpenAI-compatible client.
-Ollama stays selectable for development, with no caching work. *Today:*
+Four providers through **Spring AI 2.1** model libraries (no starters, no
+auto-configuration — `config/AiClientsConfig` builds the beans by hand):
 
-- Interface: `AiProvider.converse(systemPrompt, context, userMessage)`.
-- Implementations, all always-registered named beans behind `AiProviderRegistry`:
-  `claude` (`ClaudeProvider`), `openai` / `kimi` (`OpenAiCompatibleProvider`),
-  `ollama` (`OllamaProvider`).
-- Each `Session` picks one at `POST /sessions` (`Session.aiProvider`); `null`
-  falls back to `booki.ai.default-provider` — `claude` by default (`dev`/`test`),
-  `ollama` on `local` (`AI_PROVIDER` overrides either). Cloud voice still uses
-  `OPENAI_API_KEY`, whichever provider is the default.
+- `claude` — `AnthropicChatModel`, prompt caching with cache breakpoints
+  (`CONVERSATION_HISTORY`);
+- `openai` — `OpenAiChatModel`, automatic caching helped by a per-session
+  `prompt_cache_key`;
+- `kimi` — `OpenAiChatModel` with Moonshot's base URL, same cache key;
+- `ollama` — `OllamaChatModel`, dev only, no caching.
+
+One `ChatClient` per provider, built once (`AgentChatClients`). Each `Session`
+picks one at `POST /sessions` (`Session.aiProvider`); `null` falls back to
+`booki.ai.default-provider` — `claude` on `dev`/`test`, `ollama` on `local`
+(`AI_PROVIDER` overrides either; set `AI_PROVIDER=claude` to test locally with
+Claude). Cloud voice still uses `OPENAI_API_KEY`, whichever provider is the
+default.
+
 - **Provider failures are real errors.** A network failure, upstream 4xx/5xx,
-  an empty/unparseable payload, or a **timeout** raises `AiProviderException`;
-  `ConversationEngine` turns it into `ConversationFailedException` and
-  `GlobalExceptionHandler` returns **HTTP 502** with `{"error": "..."}`. Provider
-  failure text is never persisted as a BooKI answer.
-- **Timeouts** (`config/OutboundHttp`, shared by every AI and voice `WebClient`):
-  10 s connect, 60 s idle read (reset on each chunk, so streaming is fine), 120 s
-  whole-call ceiling. Without them a hung upstream parked the request thread
-  forever.
+  an empty reply or a timeout (60 s) is logged as `agent.call failed … cause=…`
+  and becomes `ConversationFailedException` → **HTTP 502** `{"error": "..."}`.
+  Failure text is never persisted as a BooKI answer.
+- **Cache check.** Every call logs `agent.call ok what=… provider=… agent=…
+  durationMs=… inputTokens=… native=…`; `native` is the provider's usage, where
+  `cache_read_input_tokens` (Claude) or `cached_tokens` (OpenAI/Kimi) should
+  grow from the second turn.
+- The hand-written `AiProvider` classes (`ai/`) remain only for **vision** on
+  rendered pages: printed-page offset detection and figure placement in summary
+  PDFs. Their `WebClient`s share `config/OutboundHttp` timeouts (10 s connect,
+  60 s idle read, 120 s whole call).
 
 | Provider | Env vars | Default model |
 |----------|----------|---------------|
@@ -71,22 +77,23 @@ Ollama stays selectable for development, with no caching work. *Today:*
 ## Skills (ADR-035 — replaces the capabilities of ADR-008)
 
 Explain, summary, mnemonic and quiz are **skills** the agent uses inside the
-conversation — the panels still exist.
+conversation; the quiz and summary panels use the same skills.
 
 - **The agent picks** through Spring AI **tool calling** (one contract across
-  providers). This replaces the `{"capability":"<name>"}` JSON directive and
+  providers). This replaced the `{"capability":"<name>"}` JSON directive and
   `CapabilityRegistry`.
-- **Fixed vs on-demand.** Skills listed in the agent's `fixed-skills` are in the
-  system prompt; the others appear as an index and are loaded with a
+- **Fixed vs on-demand.** Skills in the agent's `fixed-skills` are in the
+  system prompt; the others appear as an index and are loaded with the
   `loadSkill` tool when needed.
 - **Quick actions and slash commands** (`/explicar`, `/resumen`,
   `/mnemotecnia`, `/quiz`) send `skill` on `POST /messages` or `/voice`; the
-  backend runs that skill directly.
-- **Quiz is code.** Generation and grading are deterministic services exposed as
-  `@Tool`s; the conversational quiz asks a question only, and scored
-  `QuizAttempt` rows stay in the `POST /sessions/{id}/quiz/answer` panel flow.
-- *Today* the Spring code still routes with `CapabilityRegistry` and
-  `capabilityHint`; see ADR-008 for that design.
+  backend adds that skill's instructions to the turn.
+- **Quiz, one way.** `QuizSkill` generates and grades for both the panel and
+  the chat; `correct = score ≥ 0.6` is decided in code. Panel answers are
+  recorded (`QuizAttempt`, reports); chat answers are graded with the
+  `gradeQuizAnswer` tool as **practice and not recorded**.
+- **Summary, one way.** The panel streams it, `/resumen` writes it in the chat;
+  both use `summary.md`, and any summary in the chat can be saved as a PDF.
 
 ## Voice (ADR-009 — supersedes the Web Speech API decision, ADR-002)
 
@@ -132,7 +139,7 @@ call, with `InputType.VOICE`.
   fallback for browsers without `MediaRecorder` or deployments with no STT
   provider; it follows the session language and still posts through
   `POST /messages` with `InputType.VOICE`.
-- Not streaming yet: a voice turn is STT + conversation + TTS, all synchronous,
+- Not streamed: a voice turn is STT + conversation + TTS, all synchronous,
   and the reply audio is base64 in the JSON body. Fine for "press, speak, hear
   the answer". See "Streaming" below.
 
@@ -153,21 +160,17 @@ whole point of ADR-009 superseding ADR-002.
 
 ## Streaming
 
-"Streaming" = BooKI's reply appearing word-by-word as the model writes it
-(like ChatGPT), instead of all at once after a pause.
+"Streaming" = BooKI's reply appearing word-by-word as the model writes it.
 
-**BooKI does not do this yet, on purpose.** Phase 5 was *preparation only*
-(ADR-010): the backend provider and engine interfaces were shaped so a streaming
-implementation can be added later without re-architecting anything —
-`AiProvider.converse()`, `ConversationEngine.converse()` and every HTTP endpoint
-are unchanged, and no code path calls the new streaming interfaces yet
-(`StreamingAiProvider`, `ConversationEngine.converseStreaming`,
-`Streaming{TextToSpeech,SpeechToText}Provider`).
-
-When a concrete low-latency requirement appears, the remaining work is: add an
-**SSE** endpoint (Server-Sent Events — supported by every browser, no WebSocket
-needed) and a native streaming method on one provider. Nothing about this
-changes browser support.
+- **The summary streams** (ADR-034): `POST /api/sessions/{id}/summary/stream`
+  sends Server-Sent Events while the agent writes, through Spring AI's
+  `ChatClient.stream()` (`AgentCall.stream`). It gets a larger output budget
+  (32000 tokens) and ends with a cut-off notice if the model still runs out.
+- **Chat replies and voice turns do not stream** — they're short, and a voice
+  turn is STT + conversation + TTS, synchronous, with the reply audio as base64
+  in the JSON body. Streaming chat would be another SSE endpoint on top of
+  `AgentCall.stream`, no re-architecture. The `Streaming{TextToSpeech,
+  SpeechToText}Provider` interfaces are still unused preparation (ADR-010).
 
 ## Voice provider setup
 

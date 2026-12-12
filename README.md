@@ -79,7 +79,6 @@ explains, who's reading and how demanding it is, all in one short text.
 keep a different one per subject you study. The agent picks the right
 **skill** — explain, summarize, build a memory aid, quiz you — or you ask for
 one with a button or a command like `/resumen`.
-*(Agentic version in progress on branch `BookiAgentic`, ADR-035.)*
 
 ![Agents](docs/images/agents.png)
 
@@ -208,18 +207,19 @@ Turn the auto-added welcome document off with `WELCOME_DOCUMENT_ENABLED=false`.
 ### Status
 
 Core product in place: authentication, PDF library and per-page extraction,
-open-ended reading sessions, tutor + reader profiles (being replaced by agents
-and skills — ADR-035, `docs/prompts.md`), the unified conversation engine (text
-+ voice + capabilities), per-session AI provider, quiz, progress, reports, and cloud
+open-ended reading sessions, agents and skills on Spring AI (ADR-035,
+`docs/prompts.md`), the unified conversation engine (text + voice + slash
+commands), per-session AI provider with prompt caching, quiz, progress, reports, and cloud
 STT/TTS. A post-review hardening pass (ADR-016) added `/actuator` auth, security
 headers/CSP, request validation, provider timeouts, transactions, an ESLint gate
-and a deploy-time test gate. Voice streaming (incremental STT/TTS) is architected
-but not wired — see [docs/ai-voice.md](docs/ai-voice.md) "Streaming".
+and a deploy-time test gate. Summaries stream as they're written; chat and
+voice replies come back whole — see [docs/ai-voice.md](docs/ai-voice.md) "Streaming".
 
 **In progress (branch `BookiAgentic`):** the agentic rework — agents and
 skills instead of profiles and prompt slots. Done: frontend, mock, API contract,
 `V2__agents.sql`, the Spring AI backend (agent conversation, skills as tools,
 prompt caching) and `V3__drop_profiles.sql`, which removes the old profile
-tables. Next: end-to-end testing and refreshing the docs and the guide.
+tables, plus the technical docs. Next: end-to-end testing with real keys and
+the visual guide.
 
 </details>

@@ -11,6 +11,7 @@ For further reference, please consider the following sections:
 * [Spring Security](https://docs.spring.io/spring-boot/4.1.1/reference/web/spring-security.html)
 * [Flyway Migration](https://docs.spring.io/spring-boot/4.1.1/how-to/data-initialization.html#howto.data-initialization.migration-tool.flyway)
 * [Validation](https://docs.spring.io/spring-boot/4.1.1/reference/io/validation.html)
+* [Spring AI reference](https://docs.spring.io/spring-ai/reference/) — ChatClient, tool calling, Anthropic and OpenAI chat models, prompt caching (BooKI uses the model libraries without starters; see `docs/prompts.md`)
 
 ### Guides
 The following guides illustrate how to use some features concretely:

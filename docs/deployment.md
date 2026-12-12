@@ -441,6 +441,14 @@ checksum covers the whole file, comments included, so any edit makes the app
 refuse to boot. The header still describes the old rewrite-in-place convention;
 it is kept as is for that reason.
 
+**Deploying the agentic branch (ADR-035).** It brings `V2__agents.sql`
+(additive: edited tutor profiles become agents, sessions get an agent
+snapshot) and `V3__drop_profiles.sql` (**irreversible**: drops `ai_profiles`,
+`reader_profiles`, `app_profile_slots` and the difficulty / capability
+columns). Both run on the first boot of the new revision. Before that deploy,
+create a Neon branch of the production database (an instant copy) so the old
+profiles can be recovered if needed. Tested on H2 and PostgreSQL 16.
+
 The rest of this section is the historical procedure, needed only if V1 is
 ever edited by mistake or a deliberate full reset is wanted.
 

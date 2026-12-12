@@ -792,6 +792,13 @@ will use SSE, which every browser supports.
   Each figure costs two small model calls. Figure files aren't removed when their
   document is deleted, the same as report files. Page citations use the PDF's own
   numbering, which can differ from the numbers printed on the pages.
+- **Update (ADR-035)**: the summary is now written by the session's agent with
+  the `summary` skill, through Spring AI's `ChatClient.stream()`, so **every
+  provider streams** (32000-token budget for Claude, OpenAI and Kimi). The
+  cut-off notice is added when the model stops on its budget or fails midway;
+  chat turns no longer add it. The non-streamed `POST /summary` was removed, and
+  any summary in the chat can be saved as a PDF
+  (`POST /sessions/{id}/messages/{messageId}/pdf`).
 
 ## ADR-035: agents and skills replace tutor, reader and App Profiles (branch `BookiAgentic`)
 
@@ -828,3 +835,27 @@ will use SSE, which every browser supports.
 - **Consequence**: reader profiles other than a user's default, and tutor
   profiles nobody edited, are not carried into agents; V3 deletes them. Once V3
   runs on a database there is no way back to the profile model.
+- **Implementation** (Spring backend):
+  - **Spring AI 2.1 model libraries, not starters** (`spring-ai-anthropic`,
+    `-openai`, `-ollama`, `spring-ai-client-chat`): BooKI needs four chat
+    models side by side, built by hand in `AiClientsConfig`; starters
+    auto-configure one per vendor and expect their own properties. Kimi is an
+    `OpenAiChatModel` with Moonshot's base URL.
+  - **One entry point** (`AgentCall`) for chat, quiz and summary: messages
+    ordered system → PDF of the active pages → history → user turn, so the
+    PDF is part of the cached prefix. Prompts are `Message` lists, never
+    template-rendered strings.
+  - **Prompt caching**: Claude `AnthropicCacheOptions` with strategy
+    `CONVERSATION_HISTORY` as model defaults; OpenAI/Kimi a per-session
+    `prompt_cache_key`; Ollama none.
+  - **Each skill works one way.** Quiz: `QuizSkill` serves the panel
+    (recorded) and the chat's `gradeQuizAnswer` tool (graded as practice, not
+    recorded); the 0.6 pass mark is code (ADR-023). Summary: one `summary.md`
+    for the streamed panel and the chat; any summary in the chat can be saved
+    as a PDF without a new model call; the non-streamed `POST /summary` was
+    removed.
+  - **Kept on the old `AiProvider` classes**: pagination-offset detection and
+    figure placement — vision on rendered pages, not agent skills (ADR-030).
+  - **Known limits**: tool calls are not stored, so a skill loaded with
+    `loadSkill` is reloaded when needed in a later turn; the chat has no page
+    cap on the activity range (the summary is capped at 50 pages).

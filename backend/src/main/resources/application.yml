@@ -118,9 +118,6 @@ booki:
   conversation:
     # How many of the most recent messages are replayed to the model as context.
     history-window: ${CONVERSATION_HISTORY_WINDOW:20}
-    # Upper bound on the session page-range text sent with a turn, so a very wide
-    # range cannot produce an unbounded LLM request.
-    max-context-chars: ${CONVERSATION_MAX_CONTEXT_CHARS:24000}
   voice:
     # Reject oversized audio uploads before they reach the STT provider (10 MB).
     max-audio-bytes: ${VOICE_MAX_AUDIO_BYTES:10485760}

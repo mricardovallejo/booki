@@ -23,7 +23,7 @@ booki/
 | Database | PostgreSQL (dev / deployed), H2 in PostgreSQL mode (tests / no-Docker local) |
 | PDFs | Apache PDFBox for page count at import + on-the-fly plain-text fallback; the file itself is uploaded to a document-capable provider (Claude/OpenAI) and read directly (ADR-025). Files stored via the `StorageAdapter` seam (local disk today) |
 | Frontend | React 18, TypeScript, Tailwind CSS, Vite, PWA, react-pdf |
-| AI | `AiProvider` interface with 4 always-registered providers (`claude`, `openai`, `kimi`, `ollama`), chosen per session; Claude/OpenAI can read an uploaded PDF directly, Kimi/Ollama fall back to plain text (ADR-025) |
+| AI | **Spring AI 2.1** (model libraries, no starters): one `ChatClient` per provider (`claude`, `openai`, `kimi`, `ollama`), chosen per session; tool calling for skills; prompt caching per provider. Claude/OpenAI read the PDF slice directly, Kimi/Ollama get extracted text (ADR-025). Hand-written `AiProvider` classes remain only for vision (pagination offset, figure placement) |
 | Email | `spring-boot-starter-mail` (`ReportEmailSender`) for sent reports — degrades to "simulated" if unconfigured (ADR-027) |
 | Voice | Server-side `SpeechToTextProvider` / `TextToSpeechProvider` (OpenAI-compatible impl); browser `SpeechRecognition` only as a fallback |
 
@@ -33,9 +33,7 @@ The reading **Session** is the context. Every way of talking to BooKI —
 typing, a quick-action button, or speaking — converges on one
 **`ConversationEngine`**, which runs the session's **agent** (a teacher written
 in Markdown, snapshotted when the session starts) with its **skills** on an
-**AI provider**. *Agentic rework in progress — ADR-035, branch `BookiAgentic`:
-the diagram and bullets below show the target; the Spring code still uses the
-slot-based prompt until the backend step lands.*
+**AI provider** (ADR-035, branch `BookiAgentic`).
 
 Sessions are open-ended: `startPage` is just where the session opens (not a
 locked range — `CreateSessionModal` doesn't even ask for it), `endPage` is a
@@ -54,10 +52,11 @@ converted via the document's detected-or-manual offset) terms — see ADR-030.
   VOICE ─▶ STT ─────┘         │
                               ├─ Agent snapshot  (base rules + agent .md + fixed skills
                               │                   + skill index + active page range — docs/prompts.md)
-                              ├─ Skills          (explain · summary · mnemonic as instructions;
-                              │                   quiz as @Tool code) — the agent picks
-                              ├─ Memory          (session messages, conversation id = session id)
-                              ├─ ChatClient      (Spring AI — claude / openai / kimi / ollama)
+                              ├─ Skills          (instruction files; loadSkill and gradeQuizAnswer
+                              │                   as @Tools; quiz scoring in QuizSkill) — the agent picks
+                              ├─ Memory          (last 20 session messages)
+                              ├─ AgentCall       (cache-ordered messages → Spring AI ChatClient:
+                              │                   claude / openai / kimi / ollama)
                               │
                               └─▶ reply ──▶ persisted Message ──▶ (optional TTS)
 ```
@@ -70,17 +69,16 @@ converted via the document's detected-or-manual offset) terms — see ADR-030.
   history window, one persistence path.
 - **Skills are conversational, not separate systems.** The agent picks one
   through Spring AI tool calling, or a quick action / slash command names one
-  explicitly (`skill`). The quiz skill is deterministic code (`@Tool`); the model
-  decides *when*, the code decides *whether* and *how* it's scored.
+  explicitly (`skill`). Quiz scoring is code (`QuizSkill`, pass mark 0.6); the
+  model decides *when* to quiz, the code decides how it's scored and whether
+  it's recorded (panel: yes; chat: practice only).
 - **Small, cacheable prompt.** Stable parts first (tools, base rules, agent,
   fixed skills), variable parts last, so providers' prompt caching applies.
 - **Voice is cloud and provider-agnostic.** The browser only captures and plays
   audio; STT/TTS run on the backend with server-side credentials. Session
   language drives the locale.
-- **Streaming-ready, not streaming.** The provider and engine interfaces have
-  opt-in streaming companions (`StreamingAiProvider`,
-  `ConversationEngine.converseStreaming`) so an SSE path can be added later
-  without touching what ships today.
+- **The summary streams** (SSE, `AgentCall.stream`, ADR-034); chat replies are
+  short and come back whole.
 
 See `docs/decisions.md` (ADR-035 agents and skills, ADR-009 voice, ADR-010 streaming)
 and `docs/ai-voice.md` for the detail.
@@ -89,17 +87,17 @@ and `docs/ai-voice.md` for the detail.
 
 - `controller` → REST controllers (incl. `VoiceController`)
 - `service` → service interfaces
-- `service/impl` → implementations; today the prompt assembly lives in `prompt/PromptAssembler`, to be replaced by the agent conversation built on Spring AI (`docs/prompts.md`). On sign-up `AuthServiceImpl` publishes `service/event/UserRegisteredEvent` which `WelcomeDocumentProvisioner` handles after commit to seed the bundled guide (ADR-022).
-- `src/main/resources/prompts/catalog.yml` → today's versioned core and slot defaults (`SlotPromptCatalog`); planned: `resources/agents/booki.md` (system agent), `resources/agents/template.md`, `resources/skills/*.md`
-- `conversation` → `ConversationEngine`, `ConversationRequest/Result/Stream`
-- `conversation/capability` → today's `ConversationCapability` + registry; planned: skills as Spring AI tools + `loadSkill`
+- `service/impl` → implementations (agents, sessions, quiz, reports, documents…). On sign-up `AuthServiceImpl` publishes `service/event/UserRegisteredEvent` which `WelcomeDocumentProvisioner` handles after commit to seed the bundled guide (ADR-022).
+- `agent` → the Spring AI layer: `AgentCall`, `AgentChatClients`, `AgentPromptBuilder`, `SkillTools`, `QuizSkill`, `SkillCatalog`, `SystemAgents`, `AgentMarkdown`, `Languages` (`docs/prompts.md`)
+- `src/main/resources/agents/` → `base-rules.md`, `booki.md` (system agent), `template.md`; `src/main/resources/skills/` → one `.md` per skill + `quiz-grading.md`
+- `conversation` → `ConversationEngine`, `ConversationRequest/Result`, `ConversationFailedException`
 - `voice` → `SpeechToTextProvider` / `TextToSpeechProvider`, their OpenAI impls, `VoiceConversationService`
 - `domain` → JPA entities
 - `repository` → Spring Data JPA
 - `security` → JWT util + filter (the filter also checks the token's user still exists)
-- `ai` → `AiProvider` + `AiProviderRegistry` + `StreamingAiProvider`
+- `ai` → `ActivityContentService` + `PageRangeResolver` (what pages a turn reads), `PaginationDetectionService`, and the vision providers `AiProvider` + `AiProviderRegistry`
 - `dto` → request/response (write DTOs carry Bean Validation constraints; see `docs/backend.md` "Request validation")
-- `config` → Spring Security config, the global exception handler (sanitizes uncaught errors), `OutboundHttp` (provider timeouts), `AsyncConfig` (one small background pool — welcome-guide seeding), actuator/OpenAPI config
+- `config` → `AiClientsConfig` (the Spring AI chat models), Spring Security config, the global exception handler (sanitizes uncaught errors), `OutboundHttp` (provider timeouts), `AsyncConfig` (one small background pool — welcome-guide seeding), actuator/OpenAPI config
 - `util` → cross-cutting helpers (e.g. `SecurityUtil` for the current user id)
 
 ## Frontend layers

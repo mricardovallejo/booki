@@ -211,6 +211,17 @@ same for all providers. To check the cache, read the log line
 Anthropic doesn't cache a prefix under ~1024 tokens, and the cache lives ~5
 minutes, renewed on every hit.
 
+Two things keep the prefix byte-identical between turns:
+
+- **The PDF slice is reproducible.** PDFBox seeds the trailer `/ID` with the
+  clock; `ActivityContentService` and `PdfImageShrinker` set a fixed document
+  id, so the same pages give the same bytes.
+- **The history repeats past user messages as sent.** Spring AI's
+  `CONVERSATION_HISTORY` puts Claude's breakpoint only on the *last* user
+  message (plus tools and system). Next turn, that message comes back from the
+  history, so `ConversationEngine` rebuilds it with `AgentPromptBuilder.user`
+  (skill instructions + language reminder), not the raw stored text.
+
 ### Output budgets
 
 Chat replies: 4096 output tokens, 60 s timeout. A summary is a long reply:

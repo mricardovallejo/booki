@@ -90,7 +90,7 @@ public class ConversationEngine {
 
         // History from BEFORE this turn, so the new message is sent once (as the
         // user message), not also echoed inside the history.
-        List<org.springframework.ai.chat.messages.Message> history = recentHistory(session.getId());
+        List<org.springframework.ai.chat.messages.Message> history = recentHistory(session);
         Message userMessage = persist(session, Message.Speaker.USER, request.inputType(), request.text(), requestedSkill);
 
         String provider = chatClients.resolveName(session.getAiProvider());
@@ -125,15 +125,20 @@ public class ConversationEngine {
         return activityContentService.resolve(session.getDocument(), readsPdf, range.start(), range.end());
     }
 
-    /** Most recent {@code historyWindow} messages, in chronological order, as Spring AI messages. */
-    private List<org.springframework.ai.chat.messages.Message> recentHistory(Long sessionId) {
+    /**
+     * Most recent {@code historyWindow} messages, in chronological order, as Spring AI messages.
+     * Reader turns are rebuilt as they were sent (skill instructions + language reminder), not
+     * as stored: the previous turn's user message carries Claude's cache breakpoint, so it has
+     * to come back identical for the pages and history to be read from cache.
+     */
+    private List<org.springframework.ai.chat.messages.Message> recentHistory(Session session) {
         List<Message> newestFirst = messageRepository.findBySessionIdOrderByCreatedAtDesc(
-                sessionId, PageRequest.of(0, historyWindow));
+                session.getId(), PageRequest.of(0, historyWindow));
         List<Message> chronological = new ArrayList<>(newestFirst);
         Collections.reverse(chronological);
         return chronological.stream()
                 .<org.springframework.ai.chat.messages.Message>map(m -> m.getSpeaker() == Message.Speaker.USER
-                        ? new UserMessage(m.getMessage())
+                        ? new UserMessage(promptBuilder.user(session, m.getSkill(), m.getMessage()))
                         : new AssistantMessage(m.getMessage()))
                 .toList();
     }

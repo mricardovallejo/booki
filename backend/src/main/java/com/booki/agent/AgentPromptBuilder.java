@@ -104,7 +104,13 @@ public class AgentPromptBuilder {
         return "(Reply in " + languageName(session.getLanguage()) + ".)";
     }
 
-    String user(Session session, SkillKey requestedSkill, String readerText) {
+    /**
+     * The user message exactly as sent to the model. Also used to rebuild past
+     * turns in the history: Claude's cache breakpoint sits on the last user
+     * message, so next turn's copy of it must match byte for byte or the cache
+     * misses from the PDF onward.
+     */
+    public String user(Session session, SkillKey requestedSkill, String readerText) {
         StringBuilder sb = new StringBuilder(readerText);
         if (requestedSkill != null) {
             Skill skill = skillCatalog.get(requestedSkill);

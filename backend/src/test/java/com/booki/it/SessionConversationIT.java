@@ -165,6 +165,36 @@ class SessionConversationIT extends IntegrationTestBase {
     }
 
     @Test
+    void historyRepeatsThePreviousUserMessageExactlyAsSentSoThePromptCacheHits() {
+        AuthData user = register(uniqueEmail("cache"));
+        Long sessionId = createSession(user, uploadThreePageDocument(user), 1, 3);
+        MessageRequest message = new MessageRequest();
+        message.setMessage("/resumen");
+        message.setSkill("summary");
+        message.setPageStart(1);
+        message.setPageEnd(3);
+        fakeChat.clear();
+
+        rest.exchange("/api/sessions/" + sessionId + "/messages", HttpMethod.POST,
+                new HttpEntity<>(message, auth(user.token())), MessageResponse.class);
+        message.setMessage("And page two?");
+        message.setSkill(null);
+        rest.exchange("/api/sessions/" + sessionId + "/messages", HttpMethod.POST,
+                new HttpEntity<>(message, auth(user.token())), MessageResponse.class);
+
+        // Claude's breakpoint is on the last user message: turn 2 must resend
+        // turn 1's user message byte for byte, skill instructions and language
+        // reminder included, or the cache misses from the pages onward.
+        List<org.springframework.ai.chat.messages.Message> first = fakeChat.prompts().get(0).getInstructions();
+        List<org.springframework.ai.chat.messages.Message> second = fakeChat.prompts().get(1).getInstructions();
+        String sentInTurnOne = first.getLast().getText();
+        assertThat(sentInTurnOne).contains("Use your Summary skill", "(Reply in English.)");
+        assertThat(second.subList(0, first.size()))
+                .extracting(org.springframework.ai.chat.messages.Message::getText)
+                .containsExactlyElementsOf(first.stream().map(org.springframework.ai.chat.messages.Message::getText).toList());
+    }
+
+    @Test
     void requestedSkillTravelsWithTheTurnAndIsRecorded() {
         AuthData user = register(uniqueEmail("hint"));
         Long sessionId = createSession(user, uploadThreePageDocument(user), 1, 3);

@@ -8,7 +8,6 @@ import com.booki.domain.ReaderLevel;
 import com.booki.domain.ReaderProfile;
 import com.booki.domain.Session;
 import com.booki.domain.User;
-import com.booki.dto.SessionContextResponse;
 import com.booki.service.AppProfileSlotService;
 import com.booki.service.ReaderProfileService;
 import org.junit.jupiter.api.BeforeEach;
@@ -168,26 +167,6 @@ class PromptAssemblerTest {
 
         String prompt = assembler.forFunction(s, AppProfileSlotKey.FN_SUMMARY, "easy", "P");
         assertThat(prompt).doesNotContain("--- Difficulty ---");
-    }
-
-    @Test
-    void describeReturnsEveryLayerGrouped() {
-        Session s = session("medium", "fr", true);
-        lenient().when(readerProfiles.resolveFor(any())).thenReturn(reader("General reader", null, ""));
-
-        SessionContextResponse ctx = assembler.describe(s);
-
-        assertThat(ctx.aiProfileName()).isEqualTo("Teacher");
-        assertThat(ctx.readerProfileName()).isEqualTo("General reader");
-        assertThat(ctx.language()).isEqualTo("fr");
-        assertThat(ctx.difficulty()).isEqualTo("medium");
-        assertThat(ctx.enabledCapabilities()).containsExactlyInAnyOrder("explain", "mnemonic", "quiz", "summary");
-        assertThat(ctx.layers()).extracting(SessionContextResponse.Layer::group)
-                .containsExactly("core", "persona", "reader",
-                        "functions", "functions", "functions", "functions", "functions",
-                        "routing", "session");
-        assertThat(ctx.layers().get(0).editable()).isFalse();   // core
-        assertThat(ctx.layers().get(0).source()).isEqualTo("App prompt catalog v2.0.0");
     }
 
     @Test

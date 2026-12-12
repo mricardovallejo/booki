@@ -1,14 +1,15 @@
 package com.booki.it;
 
-import com.booki.dto.CreateReaderProfileRequest;
-import com.booki.dto.AiProfileSummaryResponse;
 import com.booki.dto.MessageRequest;
 import com.booki.dto.MessageResponse;
 import com.booki.dto.GenerateQuizRequest;
 import com.booki.dto.GenerateSummaryRequest;
 import com.booki.dto.QuizGenerateResponse;
-import com.booki.dto.ReaderProfileResponse;
 import com.booki.dto.SessionContextResponse;
+import com.booki.dto.AgentRequest;
+import com.booki.dto.AgentResponse;
+import com.booki.dto.SetDefaultAgentRequest;
+import com.booki.dto.SkillResponse;
 import com.booki.dto.SessionNotificationResponse;
 import com.booki.dto.SessionProgressResponse;
 import com.booki.dto.SessionRequest;
@@ -41,7 +42,6 @@ class SessionConversationIT extends IntegrationTestBase {
         SessionRequest request = new SessionRequest();
         request.setDocumentId(documentId);
         request.setStartPage(1);
-        request.setDifficulty("easy");
         request.setLanguage("en");
         request.setAiProvider("fake");
         ResponseEntity<SessionResponse> response = rest.exchange("/api/sessions", HttpMethod.POST,
@@ -53,8 +53,9 @@ class SessionConversationIT extends IntegrationTestBase {
         assertThat(session.getEndPage()).isEqualTo(1);
         assertThat(session.getTitle()).contains("(pages 1-1)");
         assertThat(session.getAiProvider()).isEqualTo("fake");
-        assertThat(session.getEnabledCapabilities()).containsExactlyInAnyOrder("explain", "mnemonic", "quiz", "summary");
-        assertThat(session.getReaderProfileId()).isNotNull();
+        assertThat(session.getSkills()).containsExactly("explain", "summary", "mnemonic", "quiz");
+        assertThat(session.getAgentId()).isZero();
+        assertThat(session.getAgentName()).isEqualTo("BooKI");
     }
 
     @Test
@@ -85,36 +86,51 @@ class SessionConversationIT extends IntegrationTestBase {
     }
 
     @Test
-    void createSessionLinksExplicitProfiles() {
-        AuthData user = register(uniqueEmail("prof-sess"));
+    void createSessionSnapshotsTheAgentSoLaterEditsDontLeakIn() {
+        AuthData user = register(uniqueEmail("agent-sess"));
         Long documentId = uploadThreePageDocument(user);
 
-        CreateReaderProfileRequest profileRequest = new CreateReaderProfileRequest();
-        profileRequest.setName("Young reader");
-        profileRequest.setReaderLevel("beginner");
-        ResponseEntity<ReaderProfileResponse> profile = rest.exchange("/api/reader-profiles", HttpMethod.POST,
-                new HttpEntity<>(profileRequest, auth(user.token())), ReaderProfileResponse.class);
-        Long readerProfileId = profile.getBody().id();
+        AgentRequest create = new AgentRequest();
+        create.setContent("---\nname: Coach\nfixed-skills: [quiz]\n---\nDirect.");
+        AgentResponse coach = rest.exchange("/api/agents", HttpMethod.POST,
+                new HttpEntity<>(create, auth(user.token())), AgentResponse.class).getBody();
+        SetDefaultAgentRequest pick = new SetDefaultAgentRequest();
+        pick.setAgentId(coach.id());
+        rest.exchange("/api/agents/default", HttpMethod.PUT, new HttpEntity<>(pick, auth(user.token())), String.class);
 
-        ResponseEntity<List<AiProfileSummaryResponse>> profiles = rest.exchange("/api/ai-profiles", HttpMethod.GET,
-                new HttpEntity<>(auth(user.token())), new ParameterizedTypeReference<>() {
-                });
-        Long criticId = profiles.getBody().stream()
-                .filter(p -> p.name().equals("Critic")).findFirst().orElseThrow().id();
+        // No agentId → the user's default.
+        Long sessionId = createSession(user, documentId, 1, 3);
+        SessionResponse session = rest.exchange("/api/sessions/" + sessionId, HttpMethod.GET,
+                new HttpEntity<>(auth(user.token())), SessionResponse.class).getBody();
+        assertThat(session.getAgentId()).isEqualTo(coach.id());
+        assertThat(session.getAgentName()).isEqualTo("Coach");
 
-        SessionRequest request = new SessionRequest();
-        request.setDocumentId(documentId);
-        request.setStartPage(1);
-        request.setEndPage(3);
-        request.setDifficulty("easy");
-        request.setAiProvider("fake");
-        request.setReaderProfileId(readerProfileId);
-        request.setAiProfileId(criticId);
-        ResponseEntity<SessionResponse> response = rest.exchange("/api/sessions", HttpMethod.POST,
-                new HttpEntity<>(request, auth(user.token())), SessionResponse.class);
+        // Rename + change skills, then delete: the running session keeps its snapshot.
+        AgentRequest edit = new AgentRequest();
+        edit.setName("Renamed");
+        edit.setContent("---\nfixed-skills: [mnemonic]\n---\nOther.");
+        rest.exchange("/api/agents/" + coach.id(), HttpMethod.PATCH, new HttpEntity<>(edit, auth(user.token())), String.class);
+        SessionContextResponse context = rest.exchange("/api/sessions/" + sessionId + "/context", HttpMethod.GET,
+                new HttpEntity<>(auth(user.token())), SessionContextResponse.class).getBody();
+        assertThat(context.agentName()).isEqualTo("Coach");
+        assertThat(context.fixedSkills()).extracting(SkillResponse::key).containsExactly("quiz");
 
-        assertThat(response.getBody().getReaderProfileId()).isEqualTo(readerProfileId);
-        assertThat(response.getBody().getAiProfileId()).isEqualTo(criticId);
+        rest.exchange("/api/agents/" + coach.id(), HttpMethod.DELETE, new HttpEntity<>(auth(user.token())), Void.class);
+        SessionResponse afterDelete = rest.exchange("/api/sessions/" + sessionId, HttpMethod.GET,
+                new HttpEntity<>(auth(user.token())), SessionResponse.class).getBody();
+        assertThat(afterDelete.getAgentName()).isEqualTo("Coach");
+        assertThat(afterDelete.getAgentId()).isNull();
+
+        // Explicit BooKI (id 0), and someone else's / unknown agent → 404.
+        SessionRequest booki = new SessionRequest();
+        booki.setDocumentId(documentId);
+        booki.setAiProvider("fake");
+        booki.setAgentId(0L);
+        assertThat(rest.exchange("/api/sessions", HttpMethod.POST, new HttpEntity<>(booki, auth(user.token())),
+                SessionResponse.class).getBody().getAgentName()).isEqualTo("BooKI");
+        booki.setAgentId(999_999L);
+        assertThat(rest.exchange("/api/sessions", HttpMethod.POST, new HttpEntity<>(booki, auth(user.token())),
+                String.class).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     }
 
     @Test
@@ -325,7 +341,7 @@ class SessionConversationIT extends IntegrationTestBase {
     }
 
     @Test
-    void contextExposesPromptLayersAndResolvedProfiles() {
+    void contextExposesTheAgentSnapshotAndItsSkills() {
         AuthData user = register(uniqueEmail("ctx"));
         Long sessionId = createSession(user, uploadThreePageDocument(user), 1, 1);
 
@@ -334,11 +350,12 @@ class SessionConversationIT extends IntegrationTestBase {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         SessionContextResponse context = response.getBody();
-        assertThat(context.aiProfileName()).isEqualTo("BooKI");
+        assertThat(context.agentName()).isEqualTo("BooKI");
+        assertThat(context.agentSystem()).isTrue();
+        assertThat(context.agentSnapshotAt()).isNotNull();
         assertThat(context.language()).isEqualTo("en");
-        assertThat(context.difficulty()).isEqualTo("easy");
-        assertThat(context.layers()).extracting(SessionContextResponse.Layer::key)
-                .contains("core", "persona", "session", "capability_routing");
+        assertThat(context.fixedSkills()).extracting(SkillResponse::key).containsExactly("explain");
+        assertThat(context.onDemandSkills()).extracting(SkillResponse::key).containsExactly("summary", "mnemonic", "quiz");
     }
 
     @Test
@@ -394,7 +411,6 @@ class SessionConversationIT extends IntegrationTestBase {
         request.setDocumentId(documentId);
         request.setStartPage(start);
         request.setEndPage(end);
-        request.setDifficulty("easy");
         request.setAiProvider(provider);
         return rest.exchange("/api/sessions", HttpMethod.POST, new HttpEntity<>(request, auth(user.token())), SessionResponse.class);
     }
@@ -404,7 +420,6 @@ class SessionConversationIT extends IntegrationTestBase {
         request.setDocumentId(documentId);
         request.setStartPage(start);
         request.setEndPage(end);
-        request.setDifficulty("easy");
         request.setAiProvider(provider);
         return rest.exchange("/api/sessions", HttpMethod.POST, new HttpEntity<>(request, auth(user.token())), type);
     }

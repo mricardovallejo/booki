@@ -6,7 +6,6 @@ import com.booki.domain.Capability;
 import com.booki.domain.ReaderProfile;
 import com.booki.domain.Session;
 import com.booki.domain.User;
-import com.booki.dto.SessionContextResponse;
 import com.booki.service.AppProfileSlotService;
 import com.booki.service.ReaderProfileService;
 import lombok.RequiredArgsConstructor;
@@ -150,43 +149,6 @@ public class PromptAssembler {
         return sb.toString();
     }
 
-    // ---- context breakdown -----------------------------------------------
-
-    public SessionContextResponse describe(Session session) {
-        AiProfile profile = session.getAiProfile();
-        String language = resolveLanguage(session.getLanguage());
-        String difficulty = resolveDifficulty(session.getDifficulty());
-        String personaSource = profile != null ? "AI profile \"" + profile.getName() + "\"" : "AI profile";
-        String appSource = "App Profile";
-        Set<Capability> enabled = enabledCapabilities(session);
-
-        List<SessionContextResponse.Layer> layers = new ArrayList<>();
-        layers.add(layer("core", "core", "BooKI core", false,
-                "App prompt catalog v" + catalog.version(), catalog.corePrompt()));
-        layers.add(layer("persona", "persona", "Persona", true, personaSource,
-                blankToNull(profile != null ? profile.getPersonaText() : "")));
-        ReaderProfile reader = readerProfiles.resolveFor(session);
-        layers.add(layer("reader_context", "reader", "Reader profile", true,
-                reader != null ? "Reader profile \"" + reader.getName() + "\"" : "Reader profile",
-                blankToNull(readerContextText(session))));
-        for (AppProfileSlotKey fn : FUNCTION_SLOTS) {
-            layers.add(layer(fn.wire(), "functions", FUNCTION_LAYER_LABEL.get(fn), true, appSource,
-                    blankToNull(framed(fn, session.getUser()))));
-        }
-        layers.add(layer("capability_routing", "routing", "When BooKI acts on its own in chat", true, appSource,
-                routingContent(session.getUser(), enabled)));
-        layers.add(layer("session", "session", "This session", false, "Session", contextSessionFacts(session)));
-
-        return new SessionContextResponse(
-                profile != null ? profile.getId() : null,
-                profile != null ? profile.getName() : null,
-                reader != null ? reader.getId() : null,
-                reader != null ? reader.getName() : null,
-                language, difficulty,
-                enabled.stream().sorted().map(Capability::wire).toList(),
-                layers);
-    }
-
     // ---- internals -------------------------------------------------------
 
     private static void appendSection(StringBuilder sb, String heading, String body) {
@@ -253,10 +215,6 @@ public class PromptAssembler {
         return String.join("\n", parts);
     }
 
-    private static SessionContextResponse.Layer layer(
-            String key, String group, String label, boolean editable, String source, String content) {
-        return new SessionContextResponse.Layer(key, group, label, editable, source, content);
-    }
 
     private static String blankToNull(String s) {
         return (s == null || s.isBlank()) ? null : s;

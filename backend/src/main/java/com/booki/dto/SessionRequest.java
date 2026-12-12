@@ -23,12 +23,11 @@ public class SessionRequest {
     /** physical|editorial; null means "physical". Only meaningful alongside startPage/endPage. */
     private String pageMode;
 
-    private Long aiProfileId;
-
-    private Long readerProfileId;
-
-    @NotNull
-    private String difficulty;
+    /**
+     * The agent to run (ADR-035). Null = the account's default (BooKI unless the
+     * user picked another); BooKI's id is 0. Snapshotted at creation.
+     */
+    private Long agentId;
 
     /** en|es|fr; defaults to "en" if missing or unrecognized. */
     private String language;

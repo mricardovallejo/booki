@@ -222,7 +222,6 @@ public abstract class IntegrationTestBase {
         request.setDocumentId(documentId);
         request.setStartPage(startPage);
         request.setEndPage(endPage);
-        request.setDifficulty("easy");
         request.setLanguage("en");
         request.setAiProvider("fake");
         HttpEntity<SessionRequest> entity = new HttpEntity<>(request, auth(user.token()));

@@ -3,6 +3,8 @@ package com.booki.service.impl;
 import com.booki.agent.AgentMarkdown;
 import com.booki.agent.SystemAgents;
 import com.booki.domain.Agent;
+import com.booki.domain.AgentSnapshot;
+import com.booki.domain.Session;
 import com.booki.domain.SkillKey;
 import com.booki.domain.User;
 import com.booki.dto.AgentRequest;
@@ -10,6 +12,7 @@ import com.booki.dto.AgentResponse;
 import com.booki.dto.AgentSummaryResponse;
 import com.booki.dto.AgentTemplateResponse;
 import com.booki.repository.AgentRepository;
+import com.booki.repository.SessionRepository;
 import com.booki.repository.UserRepository;
 import com.booki.service.AgentService;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +33,7 @@ public class AgentServiceImpl implements AgentService {
 
     private final AgentRepository agentRepository;
     private final UserRepository userRepository;
+    private final SessionRepository sessionRepository;
     private final SystemAgents systemAgents;
 
     @Override
@@ -106,7 +110,8 @@ public class AgentServiceImpl implements AgentService {
             // managed User consistent within this transaction.
             user.setDefaultAgent(null);
         }
-        // Sessions keep their snapshot; their agent_id link goes NULL.
+        // Sessions keep their snapshot; only their link back to the agent goes.
+        sessionRepository.unlinkAgent(agent.getId());
         agentRepository.delete(agent);
     }
 
@@ -123,6 +128,44 @@ public class AgentServiceImpl implements AgentService {
         }
         userRepository.save(user);
         return list(userId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AgentSnapshot snapshotForNewSession(Long userId, Long requestedAgentId) {
+        Instant now = Instant.now();
+        if (requestedAgentId != null) {
+            if (SystemAgents.isBooki(requestedAgentId)) {
+                return bookiSnapshot(now);
+            }
+            Agent requested = agentRepository.findByIdAndUserId(requestedAgentId, userId)
+                    .orElseThrow(() -> new NoSuchElementException("Agent not found"));
+            return snapshotOf(requested, now);
+        }
+        Agent userDefault = user(userId).getDefaultAgent();
+        return userDefault != null ? snapshotOf(userDefault, now) : bookiSnapshot(now);
+    }
+
+    @Override
+    public AgentSnapshot effectiveSnapshot(Session session) {
+        AgentSnapshot snapshot = session.getAgent();
+        if (snapshot == null || snapshot.getName() == null) {
+            return bookiSnapshot(session.getCreatedAt());
+        }
+        if (snapshot.isSystem() && snapshot.getContent() == null) {
+            return new AgentSnapshot(null, snapshot.getName(), true, systemAgents.bookiContent(),
+                    snapshot.getFixedSkills(), snapshot.getSnapshotAt());
+        }
+        return snapshot;
+    }
+
+    private AgentSnapshot bookiSnapshot(Instant at) {
+        return new AgentSnapshot(null, SystemAgents.BOOKI_NAME, true, systemAgents.bookiContent(),
+                String.join(",", wire(systemAgents.bookiFixedSkills())), at);
+    }
+
+    private static AgentSnapshot snapshotOf(Agent agent, Instant at) {
+        return new AgentSnapshot(agent.getId(), agent.getName(), false, agent.getContent(), agent.getFixedSkills(), at);
     }
 
     // ------------------------------------------------------------------

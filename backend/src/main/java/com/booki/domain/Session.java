@@ -36,6 +36,11 @@ public class Session {
     @Column(nullable = false, name = "current_page")
     private Integer currentPage;
 
+    /** The agent this session runs on, frozen at creation (ADR-035). Null only on rows from before V2. */
+    @Embedded
+    private AgentSnapshot agent;
+
+    /** Legacy (pre-ADR-035 prompt), dropped in V3. */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "ai_profile_id")
     private AiProfile aiProfile;
@@ -45,8 +50,9 @@ public class Session {
     @JoinColumn(name = "reader_profile_id")
     private ReaderProfile readerProfile;
 
+    /** Legacy, dropped in V3 — the agent's text sets how demanding BooKI is now. */
     @Column(nullable = false, length = 20)
-    private String difficulty;
+    private String difficulty = "medium";
 
     @Column(nullable = false, length = 10)
     private String language;

@@ -103,6 +103,8 @@ export interface Message {
   inputType: 'TEXT' | 'VOICE';
   message: string;
   createdAt: string;
+  /** The skill this turn ran; a `summary` can be saved as a PDF. */
+  skill?: SkillKey | null;
 }
 
 export interface Tag {

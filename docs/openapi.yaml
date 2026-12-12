@@ -1192,6 +1192,41 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /sessions/{id}/messages/{messageId}/pdf:
+    post:
+      tags: [Reports]
+      summary: Save a summary already in the chat as a PDF
+      operationId: saveSummaryAsPdf
+      description: >
+        For when the reader decides a summary is the one they want: renders
+        that saved message to a PDF report (type `summary`) — no model call.
+        Only BooKI messages with `skill: summary` qualify (400 otherwise). The
+        page range comes from the summary's heading, else the session's.
+      parameters:
+        - $ref: "#/components/parameters/SessionId"
+        - name: messageId
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                includeCover: { type: boolean }
+                email: { type: string, description: "Also email it (one address or several separated by ;)" }
+      responses:
+        "201":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SentReport" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /sessions/{id}/summary/stream:
     post:
       tags: [Summary]
@@ -1247,48 +1282,6 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
-
-  /sessions/{id}/summary:
-    post:
-      tags: [Summary]
-      summary: Summarize selected book pages + discussion so far
-      operationId: generateSummary
-      description: >
-        A genuine AI call (the session's `aiProvider`) that combines the
-        required `startPage` / `endPage` range, at most 50 pages, with recent
-        chat history. When the provider can read the document directly (Claude,
-        OpenAI) it is handed the actual pages; otherwise (Kimi, Ollama) the text
-        extracted from them, untrimmed. The session's AI Profile (persona, reader
-        context, `fn_summary` slot) and an optional free-text instruction
-        (`prompt`) shape the result. Without `lengthPages` the content decides
-        the length. The summary is always saved as a chat message, so later turns
-        know about it; `deliverAs: pdf` also builds a downloadable PDF, optionally
-        emailed. A reply that was cut off ends with a visible notice. The frontend
-        uses `/sessions/{id}/summary/stream`.
-      parameters:
-        - $ref: "#/components/parameters/SessionId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/GenerateSummaryRequest" }
-      responses:
-        "201":
-          description: >
-            A `Message` when `deliverAs` is `chat`, or a `SentReport` when
-            `deliverAs` is `pdf`.
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - $ref: "#/components/schemas/Message"
-                  - $ref: "#/components/schemas/SentReport"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "502":
-          $ref: "#/components/responses/AiUnavailable"
 
   /reports/{id}/file:
     get:
@@ -1576,6 +1569,10 @@ components:
     Message:
       type: object
       properties:
+        skill:
+          allOf: [{ $ref: "#/components/schemas/SkillKey" }]
+          nullable: true
+          description: The skill this turn ran. A `summary` can be saved as a PDF (POST /sessions/{id}/messages/{messageId}/pdf).
         id: { type: integer }
         sessionId: { type: integer }
         speaker: { $ref: "#/components/schemas/Speaker" }

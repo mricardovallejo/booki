@@ -3,6 +3,7 @@ package com.booki.controller;
 import com.booki.dto.GenerateSummaryRequest;
 import com.booki.dto.MessageRequest;
 import com.booki.dto.MessageResponse;
+import com.booki.dto.SaveSummaryPdfRequest;
 import com.booki.dto.SendReportRequest;
 import com.booki.dto.SentReportResponse;
 import com.booki.dto.SessionContextResponse;
@@ -98,15 +99,21 @@ public class SessionController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    @PostMapping("/{id}/summary")
-    public ResponseEntity<Object> generateSummary(@PathVariable Long id,
-                                                   @Valid @RequestBody GenerateSummaryRequest request) {
-        Object response = reportService.generateSummary(SecurityUtil.currentUserId(), id, request);
+    /**
+     * Saves a summary that's already in the chat as a PDF report — when the
+     * reader decides it's the one they want. No model call: the PDF is rendered
+     * from the saved text.
+     */
+    @PostMapping("/{id}/messages/{messageId}/pdf")
+    public ResponseEntity<SentReportResponse> saveSummaryAsPdf(@PathVariable Long id, @PathVariable Long messageId,
+                                                               @Valid @RequestBody(required = false) SaveSummaryPdfRequest request) {
+        SentReportResponse response = reportService.saveSummaryAsPdf(SecurityUtil.currentUserId(), id, messageId,
+                request != null ? request : new SaveSummaryPdfRequest());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
     /**
-     * The same summary, written as it is generated. Stays on the request thread
+     * The summary, written as it is generated. Stays on the request thread
      * (no async dispatch) so the security context and log fields stay available.
      * Bad input still gets a normal JSON error: nothing is written until it passes.
      */

@@ -13,7 +13,10 @@ import VoiceButton from './VoiceButton';
 import AudioReplyToggle from './AudioReplyToggle';
 import SummaryModal from './SummaryModal';
 import { useSkills } from '../hooks/useSkills';
-import type { Skill, SkillKey, SessionLanguage } from '../types';
+import { downloadReportFile, saveSummaryAsPdf } from '../api/reports';
+import { triggerDownload } from '../hooks/useSessionReports';
+import { getErrorMessage } from '../lib/errors';
+import type { Message, Skill, SkillKey, SessionLanguage } from '../types';
 
 // Un-opinionated markdown (react-markdown emits bare <strong>/<ul>/<h1>, no
 // Tailwind styling of its own) — these classes give it a look at home inside
@@ -169,6 +172,23 @@ function PlainMarkdown({ text }: { text: string }) {
 export default function ChatPanel({ sessionId, onActivity }: Props) {
   const { messages, sending, error, send, sendVoice, refresh } = useChat(sessionId, onActivity);
   const summary = useSummary(sessionId, refresh);
+
+  // "Save as PDF" on a summary already in the chat: rendered from the saved
+  // text, so no new summary is generated (and no model call is paid).
+  const [savingPdfId, setSavingPdfId] = useState<number | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const onSaveAsPdf = async (m: Message) => {
+    setSavingPdfId(m.id);
+    setPdfError(null);
+    try {
+      const report = await saveSummaryAsPdf(sessionId, m.id);
+      triggerDownload(await downloadReportFile(report.id), `booki-summary-${report.id}.pdf`);
+    } catch (err) {
+      setPdfError(getErrorMessage(err, 'Could not save the summary as a PDF.'));
+    } finally {
+      setSavingPdfId(null);
+    }
+  };
   const busy = sending || summary.generating;
   const { session } = useSession(sessionId);
   const { range, pinned } = useActivityRange();
@@ -344,8 +364,19 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
               ) : (
                 <p>{m.message}</p>
               )}
-              <span className="mt-2 block text-[10px] opacity-60">
-                {m.inputType === 'VOICE' ? 'Voice' : 'Text'}
+              <span className="mt-2 flex items-center gap-3 text-[10px]">
+                <span className="opacity-60">{m.inputType === 'VOICE' ? 'Voice' : 'Text'}</span>
+                {m.speaker === 'BOOKI' && m.skill === 'summary' && (
+                  <button
+                    type="button"
+                    onClick={() => onSaveAsPdf(m)}
+                    disabled={savingPdfId !== null}
+                    className="rounded-full bg-white/10 px-2 py-0.5 font-semibold text-white/80 transition hover:bg-white/20 disabled:opacity-50"
+                    title="Save this summary as a PDF"
+                  >
+                    {savingPdfId === m.id ? 'Saving…' : 'Save as PDF'}
+                  </button>
+                )}
               </span>
             </div>
           </div>
@@ -369,6 +400,7 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
       <div className="border-t border-white/10 p-4">
         {error && <p className="mb-2 text-xs text-rose-400">{error}</p>}
         {summary.error && <p className="mb-2 text-xs text-rose-400">{summary.error}</p>}
+        {pdfError && <p className="mb-2 text-xs text-rose-400">{pdfError}</p>}
         {summary.cutOff && (
           <p className="mb-2 text-xs text-amber-400">
             This summary is incomplete: it was cut off before the end. Choose fewer pages for a complete one.

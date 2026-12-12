@@ -59,6 +59,7 @@ export const ENDPOINTS = {
     byId: (id: number) => `/sessions/${id}`,
     currentPage: (id: number) => `/sessions/${id}/current-page`,
     messages: (id: number) => `/sessions/${id}/messages`,
+    messagePdf: (id: number, messageId: number) => `/sessions/${id}/messages/${messageId}/pdf`,
     voice: (id: number) => `/sessions/${id}/voice`,
     quiz: (id: number) => `/sessions/${id}/quiz`,
     quizAnswer: (id: number) => `/sessions/${id}/quiz/answer`,

@@ -150,4 +150,40 @@ class SummaryStreamIT extends IntegrationTestBase {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     }
+
+    @Test
+    void aSummaryAlreadyInTheChatCanBeSavedAsAPdfWithoutAnotherModelCall() {
+        AuthData user = register(uniqueEmail("save-pdf"));
+        Long sessionId = createSession(user, uploadThreePageDocument(user), 1, 3);
+        stream(user, sessionId, request(2, 3, "chat"));
+
+        Map<String, Object> summary = messages(user, sessionId).getLast();
+        assertThat(summary.get("skill")).isEqualTo("summary");
+        int modelCalls = fakeAi.calls().size();
+
+        ResponseEntity<Map<String, Object>> saved = rest.exchange(
+                "/api/sessions/" + sessionId + "/messages/" + summary.get("id") + "/pdf", HttpMethod.POST,
+                new HttpEntity<>(auth(user.token())), new ParameterizedTypeReference<Map<String, Object>>() {
+                });
+        assertThat(saved.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(saved.getBody()).containsEntry("type", "summary")
+                .containsEntry("startPage", 2).containsEntry("endPage", 3);
+        assertThat(fakeAi.calls()).hasSize(modelCalls);   // rendered from the saved text
+
+        // Not a summary → 400; someone else's session → 404.
+        MessageRequest chat = new MessageRequest();
+        chat.setMessage("hi");
+        chat.setPageStart(1);
+        chat.setPageEnd(1);
+        rest.exchange("/api/sessions/" + sessionId + "/messages", HttpMethod.POST,
+                new HttpEntity<>(chat, auth(user.token())), String.class);
+        Object plainReplyId = messages(user, sessionId).getLast().get("id");
+        assertThat(rest.exchange("/api/sessions/" + sessionId + "/messages/" + plainReplyId + "/pdf", HttpMethod.POST,
+                new HttpEntity<>(auth(user.token())), String.class).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+        AuthData stranger = register(uniqueEmail("save-pdf-stranger"));
+        assertThat(rest.exchange("/api/sessions/" + sessionId + "/messages/" + summary.get("id") + "/pdf",
+                HttpMethod.POST, new HttpEntity<>(auth(stranger.token())), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
 }

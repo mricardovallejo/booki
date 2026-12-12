@@ -21,7 +21,10 @@ import com.booki.email.EmailList;
 import com.booki.email.ReportEmailSender;
 import com.booki.dto.GenerateSummaryRequest;
 import com.booki.dto.MessageResponse;
+import com.booki.dto.SaveSummaryPdfRequest;
 import com.booki.dto.SendReportRequest;
+import com.booki.domain.SkillKey;
+import java.util.regex.Matcher;
 import com.booki.dto.SentReportResponse;
 import com.booki.dto.SessionProgressResponse;
 import com.booki.repository.DocumentRepository;
@@ -73,6 +76,9 @@ public class ReportServiceImpl implements ReportService {
     private static final Map<String, String> SUMMARY_HEADING = Map.of("en", "Summary", "es", "Resumen", "fr", "Résumé");
 
     private static final int MAX_SUMMARY_PAGES = 50;
+    /** "## Summary (3–7)" — the page range a summary's heading carries. */
+    private static final java.util.regex.Pattern SUMMARY_PAGES =
+            java.util.regex.Pattern.compile("^##[^\\n(]*\\((\\d+)[–-](\\d+)\\)");
     /** Figures take far more room than notes, so a short range gets only a few. */
     private static final int PAGES_PER_FIGURE = 3;
     /** Anthropic rejects requests over 32 MB, and base64 adds a third. */
@@ -212,31 +218,6 @@ public class ReportServiceImpl implements ReportService {
         return toResponse(saved);
     }
 
-    // Not @Transactional: generateSummaryText makes a slow model call, and a
-    // transaction spanning it would hold a DB connection open for its duration.
-    // The writes are a single Message row and, for a PDF, a single SentReport row.
-    @Override
-    public Object generateSummary(Long userId, Long sessionId, GenerateSummaryRequest request) {
-        Session session = findOwned(userId, sessionId);
-        SummaryJob job = prepareSummary(session, request);
-        SummaryPrompt prompt = buildSummaryPrompt(session, request.getLengthPages(), request.getPrompt(), job.content(), true);
-        String reply = activityContentService.converseLong(job.provider(), job.content(), prompt.system(), List.of(), prompt.instruction());
-        String summaryText = summaryFigures.resolve(session, job.provider(), summaryHeading(session, job) + reply.strip(),
-                job.startPage(), job.endPage());
-        Message botMessage = saveSummaryMessage(session, summaryText);
-
-        if (!"pdf".equals(request.getDeliverAs())) {
-            MessageResponse response = new MessageResponse();
-            response.setId(botMessage.getId());
-            response.setSpeaker(botMessage.getSpeaker().name());
-            response.setInputType(botMessage.getInputType().name());
-            response.setMessage(botMessage.getMessage());
-            response.setCreatedAt(botMessage.getCreatedAt());
-            return response;
-        }
-        return toResponse(buildSummaryReport(session, request, job, summaryText));
-    }
-
     @Override
     public void streamSummary(Long userId, Long sessionId, GenerateSummaryRequest request,
                               SummaryStreamListener listener) {
@@ -347,6 +328,8 @@ public class ReportServiceImpl implements ReportService {
         message.setSpeaker(Message.Speaker.BOOKI);
         message.setInputType(Message.InputType.TEXT);
         message.setMessage(text);
+        // Marked as a summary: the reader can save it as a PDF later (saveSummaryAsPdf).
+        message.setSkill(SkillKey.SUMMARY);
         return messageRepository.save(message);
     }
 
@@ -378,17 +361,36 @@ public class ReportServiceImpl implements ReportService {
         return storage.get("reports/" + report.getFileName());
     }
 
-    /**
-     * Real AI call grounded in the resolved page content and the discussion so
-     * far, on top of the session's layered prompt with the {@code fn_summary}
-     * App Profile slot.
-     */
     @Override
-    public String generateSummaryText(Session session, Integer lengthPages, String customPrompt,
-                                      ActivityContent content) {
-        SummaryPrompt prompt = buildSummaryPrompt(session, lengthPages, customPrompt, content, false);
-        AiProvider provider = aiProviderRegistry.get(session.getAiProvider());
-        return activityContentService.converseLong(provider, content, prompt.system(), List.of(), prompt.instruction()).strip();
+    public SentReportResponse saveSummaryAsPdf(Long userId, Long sessionId, Long messageId,
+                                               SaveSummaryPdfRequest request) {
+        Session session = findOwned(userId, sessionId);
+        Message message = messageRepository.findById(messageId)
+                .filter(m -> m.getSession().getId().equals(session.getId()))
+                .orElseThrow(() -> new NoSuchElementException("Message not found"));
+        if (message.getSpeaker() != Message.Speaker.BOOKI || message.getSkill() != SkillKey.SUMMARY) {
+            throw new IllegalArgumentException("Only a summary can be saved as a PDF.");
+        }
+        String email = request.getEmail() != null && !request.getEmail().isBlank()
+                ? requireValidEmail(request.getEmail()) : null;
+
+        // The summary's own heading says which pages it covers ("## Summary (3–7)").
+        Matcher pages = SUMMARY_PAGES.matcher(message.getMessage());
+        boolean hasRange = pages.find();
+        int startPage = hasRange ? Integer.parseInt(pages.group(1)) : session.getStartPage();
+        int endPage = hasRange ? Integer.parseInt(pages.group(2)) : session.getEndPage();
+
+        Document document = documentRepository.findById(session.getDocument().getId()).orElse(null);
+        SummaryPdfRenderer.Cover cover = null;
+        if (Boolean.TRUE.equals(request.getIncludeCover()) && document != null) {
+            cover = new SummaryPdfRenderer.Cover(
+                    pdfReportBuilder.coverColorFor(document.getTitle(), document.getId()),
+                    pdfReportBuilder.initialsFor(document.getTitle()));
+        }
+        byte[] pdf = summaryPdfRenderer.render(session.getId(), sessionTitle(session, startPage, endPage),
+                message.getMessage(), cover);
+        String fileName = writeReportFile(pdf);
+        return toResponse(saveSentReport(session, "summary", email, pdf, fileName, "Resumen", startPage, endPage));
     }
 
     private record SummaryPrompt(String system, String instruction) {

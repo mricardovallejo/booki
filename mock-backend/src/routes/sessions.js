@@ -68,7 +68,8 @@ function toMessageResponse(message) {
     speaker: message.speaker,
     inputType: message.inputType,
     message: message.message,
-    createdAt: message.createdAt
+    createdAt: message.createdAt,
+    skill: message.skill || null
   };
 }
 
@@ -486,6 +487,7 @@ router.post('/:id/messages', authMiddleware, (req, res) => {
     speaker: 'BOOKI',
     inputType: 'TEXT',
     message: replyText,
+    skill: skill ? skill.key : null,
     createdAt: nowIso()
   };
   messages.push(botMessage);
@@ -729,59 +731,26 @@ router.post('/:id/reports/quiz', authMiddleware, async (req, res) => {
   res.status(201).json(toSentReportResponse(report));
 });
 
-router.post('/:id/summary', authMiddleware, async (req, res) => {
+// Saves a summary already in the chat as a PDF — no new summary is written.
+router.post('/:id/messages/:messageId/pdf', authMiddleware, async (req, res) => {
   const session = sessions.find((s) => s.id === Number(req.params.id) && s.userId === req.userId);
   if (!session) return res.status(404).json({ error: 'Session not found' });
-
-  const { lengthPages, prompt, includeCover, deliverAs, email } = req.body || {};
-  const startPage = Number(req.body?.startPage) || session.startPage;
-  const endPage = Number(req.body?.endPage) || session.endPage;
-  if (startPage < session.startPage || endPage > session.endPage || startPage > endPage) {
-    return res.status(400).json({
-      error: `Summary pages must be within the pages read so far (${session.startPage}-${session.endPage})`
-    });
+  const message = messages.find((m) => m.id === Number(req.params.messageId) && m.sessionId === session.id);
+  if (!message) return res.status(404).json({ error: 'Message not found' });
+  if (message.speaker !== 'BOOKI' || message.skill !== 'summary') {
+    return res.status(400).json({ error: 'Only a summary can be saved as a PDF.' });
   }
-  const resolvedDeliverAs = deliverAs === 'pdf' ? 'pdf' : 'chat';
-
-  if (resolvedDeliverAs === 'pdf' && email && !EMAIL_RE.test(email)) {
+  const { includeCover, email } = req.body || {};
+  if (email && !EMAIL_RE.test(email)) {
     return res.status(400).json({ error: 'A valid email is required' });
   }
-
-  const { intro, bookPart, discussionPart, labels } = buildSummaryContent(
-    session, lengthPages, prompt, startPage, endPage
-  );
-
-  if (resolvedDeliverAs === 'chat') {
-    const summaryText = `${intro}\n\n${labels.book}: ${bookPart}\n\n${labels.discussion}: ${discussionPart}`;
-    const botMessage = {
-      id: messages.length ? Math.max(...messages.map((m) => m.id)) + 1 : 1,
-      sessionId: session.id,
-      speaker: 'BOOKI',
-      inputType: 'TEXT',
-      message: summaryText,
-      createdAt: nowIso()
-    };
-    messages.push(botMessage);
-    return res.status(201).json(toMessageResponse(botMessage));
-  }
-
+  const range = /^##[^\n(]*\((\d+)[–-](\d+)\)/.exec(message.message);
+  const startPage = range ? Number(range[1]) : session.startPage;
+  const endPage = range ? Number(range[2]) : session.endPage;
   const doc = documents.find((d) => d.id === session.documentId);
-  const cover = includeCover && doc
-    ? { color: coverColorFor(doc.title, doc.id), initials: initialsFor(doc.title) }
-    : null;
-
-  const sections = [
-    { heading: labels.book, lines: [bookPart] },
-    { heading: labels.discussion, lines: [discussionPart] }
-  ];
-
-  const { fileName } = await buildPdf(
-    `Summary — ${session.title}`,
-    intro,
-    sections,
-    cover ? { cover } : {}
-  );
-
+  const cover = includeCover && doc ? { color: coverColorFor(doc.title, doc.id), initials: initialsFor(doc.title) } : null;
+  const { fileName } = await buildPdf(`Summary — ${session.title}`, '', [{ heading: 'Summary', lines: [message.message] }],
+    cover ? { cover } : {});
   const report = saveSentReport(session.id, 'summary', email || null, fileName, startPage, endPage);
   res.status(201).json(toSentReportResponse(report));
 });
@@ -815,6 +784,7 @@ router.post('/:id/summary/stream', authMiddleware, async (req, res) => {
     speaker: 'BOOKI',
     inputType: 'TEXT',
     message: summaryText,
+    skill: 'summary',
     createdAt: nowIso()
   };
   messages.push(botMessage);

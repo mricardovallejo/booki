@@ -265,10 +265,10 @@ class SessionConversationIT extends IntegrationTestBase {
         summary.setStartPage(2);
         summary.setEndPage(3);
         summary.setDeliverAs("chat");
-        ResponseEntity<MessageResponse> summaryResponse = rest.exchange(
-                "/api/sessions/" + sessionId + "/summary", HttpMethod.POST,
-                new HttpEntity<>(summary, auth(user.token())), MessageResponse.class);
-        assertThat(summaryResponse.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        ResponseEntity<String> summaryResponse = rest.exchange(
+                "/api/sessions/" + sessionId + "/summary/stream", HttpMethod.POST,
+                new HttpEntity<>(summary, auth(user.token())), String.class);
+        assertThat(summaryResponse.getBody()).contains("event: done");
         assertThat(fakeAi.calls().getLast().systemPrompt())
                 .contains("Page two text about hives", "Page three text about honey")
                 .doesNotContain("Page one text about bees");

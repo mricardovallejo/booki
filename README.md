@@ -218,7 +218,8 @@ but not wired — see [docs/ai-voice.md](docs/ai-voice.md) "Streaming".
 
 **In progress (branch `BookiAgentic`):** the agentic rework — agents and
 skills instead of profiles and prompt slots. Done: frontend, mock, API contract,
-`V2__agents.sql`. Next: the Spring AI backend (agent conversation, skills as
-tools, prompt caching), then `V3` to drop the old profile tables.
+`V2__agents.sql`, the Spring AI backend (agent conversation, skills as tools,
+prompt caching) and `V3__drop_profiles.sql`, which removes the old profile
+tables. Next: end-to-end testing and refreshing the docs and the guide.
 
 </details>

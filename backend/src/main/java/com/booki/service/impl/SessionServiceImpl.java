@@ -9,11 +9,9 @@ import com.booki.agent.AgentMarkdown;
 import com.booki.agent.SkillCatalog;
 import com.booki.agent.SystemAgents;
 import com.booki.domain.AgentSnapshot;
-import com.booki.domain.AiProfile;
 import com.booki.domain.SkillKey;
 import com.booki.dto.SkillResponse;
 import com.booki.service.AgentService;
-import com.booki.domain.Capability;
 import com.booki.domain.Document;
 import com.booki.domain.Message;
 import com.booki.domain.PageMode;
@@ -25,12 +23,10 @@ import com.booki.dto.SessionNotificationResponse;
 import com.booki.dto.SessionProgressResponse;
 import com.booki.dto.SessionRequest;
 import com.booki.dto.SessionResponse;
-import com.booki.prompt.PromptAssembler;
-import com.booki.repository.AiProfileRepository;
+import com.booki.agent.Languages;
 import com.booki.repository.DocumentRepository;
 import com.booki.repository.MessageRepository;
 import com.booki.repository.SessionRepository;
-import com.booki.service.ReaderProfileService;
 import com.booki.service.SessionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -39,7 +35,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -48,12 +43,9 @@ public class SessionServiceImpl implements SessionService {
     private final SessionRepository sessionRepository;
     private final MessageRepository messageRepository;
     private final DocumentRepository documentRepository;
-    private final AiProfileRepository aiProfileRepository;
     private final AiProviderRegistry aiProviderRegistry;
-    private final PromptAssembler promptAssembler;
     private final SessionProgressCalculator progressCalculator;
     private final ConversationEngine conversationEngine;
-    private final ReaderProfileService readerProfileService;
     private final PageRangeResolver pageRangeResolver;
     private final AgentService agentService;
     private final SkillCatalog skillCatalog;
@@ -106,28 +98,12 @@ public class SessionServiceImpl implements SessionService {
         session.setStartPage(range.start());
         session.setEndPage(range.end());
         session.setCurrentPage(range.start());
-        session.setLanguage(promptAssembler.resolveLanguage(request.getLanguage()));
+        session.setLanguage(Languages.resolve(request.getLanguage()));
         session.setAiProvider(request.getAiProvider());
         session.setAgent(agentService.snapshotForNewSession(userId, request.getAgentId()));
-        // Legacy links so the current prompt keeps working until the agent
-        // conversation replaces it (step 5); dropped with V3.
-        session.setAiProfile(resolveAiProfile(userId, null));
-        session.setReaderProfile(readerProfileService.forNewSession(userId, null));
 
         sessionRepository.save(session);
         return toResponse(session);
-    }
-
-    /** The requested profile if it's the user's, otherwise their default, otherwise their first. */
-    private AiProfile resolveAiProfile(Long userId, Long requestedId) {
-        if (requestedId != null) {
-            AiProfile requested = aiProfileRepository.findByIdAndUserId(requestedId, userId).orElse(null);
-            if (requested != null) {
-                return requested;
-            }
-        }
-        return aiProfileRepository.findFirstByUserIdAndDefaultProfileTrueOrderByIdAsc(userId)
-                .orElseGet(() -> aiProfileRepository.findByUserIdOrderByIdAsc(userId).stream().findFirst().orElse(null));
     }
 
     @Override
@@ -202,7 +178,7 @@ public class SessionServiceImpl implements SessionService {
     @Transactional(readOnly = true)
     public List<SessionNotificationResponse> getNotifications(Long userId, Long sessionId) {
         Session session = findOwned(userId, sessionId);
-        Map<String, String> t = NOTIF_TEXT.get(promptAssembler.resolveLanguage(session.getLanguage()));
+        Map<String, String> t = NOTIF_TEXT.get(Languages.resolve(session.getLanguage()));
         SessionProgressResponse progress = progressCalculator.compute(session);
 
         List<SessionNotificationResponse> notifications = new java.util.ArrayList<>();

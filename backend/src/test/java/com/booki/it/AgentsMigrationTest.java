@@ -12,7 +12,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V2__agents.sql on real rows (H2, PostgreSQL mode): edited tutor profiles
+ * V2__agents.sql then V3__drop_profiles.sql on real rows (H2, PostgreSQL mode): edited tutor profiles
  * become agents, untouched copies don't, defaults and sessions are rewired.
  */
 class AgentsMigrationTest {
@@ -39,7 +39,8 @@ class AgentsMigrationTest {
                       (1, 1, 1, 1, 1, 1, 'easy'), (1, 1, 1, 1, 1, 2, 'easy')""");
         }
 
-        Flyway.configure().dataSource(url, "sa", "").locations("classpath:db/migration").load().migrate();
+        Flyway.configure().dataSource(url, "sa", "").locations("classpath:db/migration")
+                .target("2").load().migrate();
 
         try (Connection c = DriverManager.getConnection(url, "sa", ""); Statement s = c.createStatement()) {
             ResultSet agents = s.executeQuery("SELECT user_id, name, fixed_skills, content FROM agents ORDER BY id");
@@ -67,6 +68,39 @@ class AgentsMigrationTest {
             assertThat(sessions.getObject("agent_id")).isNull();
             assertThat(sessions.getString("agent_name")).isEqualTo("BooKI");
             assertThat(sessions.getBoolean("agent_system")).isTrue();
+        }
+
+        // V3: the old model goes, the agents and snapshots stay.
+        Flyway.configure().dataSource(url, "sa", "").locations("classpath:db/migration").load().migrate();
+
+        try (Connection c = DriverManager.getConnection(url, "sa", ""); Statement s = c.createStatement()) {
+            ResultSet tables = s.executeQuery("""
+                    SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
+                    WHERE LOWER(TABLE_NAME) IN ('ai_profiles', 'reader_profiles', 'app_profile_slots')""");
+            tables.next();
+            assertThat(tables.getInt(1)).isZero();
+
+            ResultSet columns = s.executeQuery("""
+                    SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                    WHERE LOWER(COLUMN_NAME) IN ('difficulty', 'ai_profile_id', 'reader_profile_id',
+                                                 'default_reader_profile_id', 'enabled_capabilities',
+                                                 'legacy_ai_profile_id')""");
+            columns.next();
+            assertThat(columns.getInt(1)).isZero();
+
+            ResultSet agents = s.executeQuery("SELECT COUNT(*) FROM agents");
+            agents.next();
+            assertThat(agents.getInt(1)).isEqualTo(2);
+
+            ResultSet snapshots = s.executeQuery("SELECT agent_name FROM sessions ORDER BY id");
+            snapshots.next();
+            assertThat(snapshots.getString(1)).isEqualTo("BooKI (mine)");
+            snapshots.next();
+            assertThat(snapshots.getString(1)).isEqualTo("BooKI");
+
+            ResultSet defaults = s.executeQuery("SELECT COUNT(*) FROM users WHERE default_agent_id IS NOT NULL");
+            defaults.next();
+            assertThat(defaults.getInt(1)).isEqualTo(2);
         }
     }
 }

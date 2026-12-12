@@ -10,10 +10,9 @@ This is the single reference for the topic. `docs/backend.md` and
 Profile model of ADR-015, ADR-017, ADR-019 and ADR-029).
 
 > **Status (branch `BookiAgentic`).** Done: frontend, Node mock, API contract
-> (`docs/openapi.yaml`) and the additive migration `V2__agents.sql`. Pending:
-> the Spring backend (Spring AI agent, skills, prompt caching) and `V3`, which
-> drops the old profile tables. Until then the Spring code still runs the old
-> slot-based prompt; everything below describes the target.
+> (`docs/openapi.yaml`), `V2__agents.sql`, the Spring AI backend (agent,
+> skills, prompt caching) and `V3__drop_profiles.sql`, which drops the old
+> profile tables. The old slot-based prompt is gone.
 
 ## Why the change
 

@@ -8,7 +8,8 @@ sessions; one `ConversationEngine` behind text, quick actions, slash commands an
 (Markdown teacher, snapshotted at session start; BooKI is the private system
 agent in code) that picks skills — explain/summary/mnemonic as instructions,
 quiz as `@Tool` code — on Spring AI, with a prompt ordered for caching. Done:
-frontend, mock, contract, `V2__agents.sql`. Pending: Spring backend + `V3`. One responsive
+frontend, mock, contract, `V2__agents.sql`, Spring AI backend (agent, skills, caching), `V3__drop_profiles.sql`.
+Pending: end-to-end check and the docs/guide refresh. One responsive
 PWA for Android/Windows/Linux.
 
 Session invariant: `startPage` is the reading start, `endPage` is a

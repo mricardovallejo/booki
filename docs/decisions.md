@@ -821,11 +821,10 @@ will use SSE, which every browser supports.
   keeps running until the Spring AI agent replaces it. Only tutor profiles the
   user edited become agents (an edited "BooKI" becomes "BooKI (mine)"); the
   user's own default reader profile is appended as "## Who reads". Existing
-  sessions get a snapshot of their migrated agent, else BooKI. `V3` (with the
-  backend rework) drops `ai_profiles`, `app_profile_slots`, `reader_profiles`,
+  sessions get a snapshot of their migrated agent, else BooKI.
+  `V3__drop_profiles.sql` (delivered with the backend rework) drops `ai_profiles`, `app_profile_slots`, `reader_profiles`,
   the `difficulty` / `enabled_capabilities` / legacy link columns and
   `agents.legacy_ai_profile_id`, and makes the snapshot columns NOT NULL.
-- **Consequence**: the frontend and Node mock already follow the new contract;
-  the Spring backend doesn't yet, so the branch's frontend can only run
-  against the mock until the backend step lands. Reader profiles other than a
-  user's default are not carried into agents (their rows stay until V3).
+- **Consequence**: reader profiles other than a user's default, and tutor
+  profiles nobody edited, are not carried into agents; V3 deletes them. Once V3
+  runs on a database there is no way back to the profile model.

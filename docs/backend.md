@@ -231,10 +231,12 @@ keep their current behavior, driven by the same skills.
 It stays transport-neutral: `SessionServiceImpl.sendMessage` and
 `VoiceConversationService` are adapters.
 
-**To remove with `V3`:** `AiProfile`, `AppProfileSlot`, `ReaderProfile` and
-their services/backfills, the profile parts of `SlotPromptCatalog` /
-`catalog.yml`, `PromptAssembler`'s slot layering, `CapabilityRegistry`'s JSON
-routing, `User.enabledCapabilities`, and every `difficulty` field.
+**Removed with `V3__drop_profiles.sql`:** `AiProfile`, `AppProfileSlot`,
+`ReaderProfile` and their services, controllers and backfills,
+`SlotPromptCatalog` / `catalog.yml`, `PromptAssembler`, `CapabilityRegistry`'s
+JSON routing, `Capability` / `User.enabledCapabilities`, and every `difficulty`
+field. The `/ai-profiles`, `/reader-profiles` and `/app-profile` endpoints now
+answer 404. Session languages live in `agent/Languages`.
 
 ### Voice (`voice`)
 

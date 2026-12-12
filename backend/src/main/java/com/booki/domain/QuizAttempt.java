@@ -37,13 +37,6 @@ public class QuizAttempt {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String answer;
 
-    @Column(nullable = false, length = 20)
-    private String difficulty = "medium";
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "ai_profile_id")
-    private AiProfile aiProfile;
-
     @Column(nullable = false)
     private Boolean correct;
 

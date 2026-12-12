@@ -28,20 +28,20 @@ public class AgentSnapshot {
     @Column(name = "agent_id")
     private Long agentId;
 
-    @Column(name = "agent_name", length = 120)
+    @Column(name = "agent_name", length = 120, nullable = false)
     private String name;
 
-    @Column(name = "agent_system")
+    @Column(name = "agent_system", nullable = false)
     private Boolean system;
 
     @Column(name = "agent_content", columnDefinition = "TEXT")
     private String content;
 
     /** Sorted, comma-separated wire names, as in {@code agents.fixed_skills}. */
-    @Column(name = "agent_fixed_skills", length = 120)
+    @Column(name = "agent_fixed_skills", length = 120, nullable = false)
     private String fixedSkills;
 
-    @Column(name = "agent_snapshot_at")
+    @Column(name = "agent_snapshot_at", nullable = false)
     private Instant snapshotAt;
 
     public boolean isSystem() {

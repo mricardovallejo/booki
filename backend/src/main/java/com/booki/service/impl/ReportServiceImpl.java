@@ -5,10 +5,8 @@ import com.booki.ai.ActivityContentService;
 import com.booki.ai.AiProvider;
 import com.booki.ai.AiProviderRegistry;
 import com.booki.ai.PageRangeResolver;
-import com.booki.ai.StreamingAiProvider;
 import com.booki.config.OutboundHttp;
 import com.booki.domain.Document;
-import com.booki.domain.AiProfile;
 import com.booki.domain.Message;
 import com.booki.domain.PageMode;
 import com.booki.domain.QuizAttempt;
@@ -25,7 +23,6 @@ import com.booki.domain.Session;
 import com.booki.email.EmailList;
 import com.booki.email.ReportEmailSender;
 import com.booki.dto.GenerateSummaryRequest;
-import com.booki.dto.MessageResponse;
 import com.booki.dto.SaveSummaryPdfRequest;
 import com.booki.dto.SendReportRequest;
 import com.booki.domain.SkillKey;
@@ -51,7 +48,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -80,7 +76,6 @@ public class ReportServiceImpl implements ReportService {
     private final SummaryFigures summaryFigures;
     private final SummaryPdfRenderer summaryPdfRenderer;
 
-    private static final Map<String, String> LANGUAGE_NAMES = Map.of("en", "English", "es", "Spanish", "fr", "French");
     private static final Map<String, String> SUMMARY_HEADING = Map.of("en", "Summary", "es", "Resumen", "fr", "Résumé");
 
     private static final int MAX_SUMMARY_PAGES = 50;
@@ -115,7 +110,7 @@ public class ReportServiceImpl implements ReportService {
                 new PdfReportBuilder.Section("Session", List.of(
                         "Document: " + (document != null ? document.getTitle() : "Unknown"),
                         "Pages: " + session.getStartPage() + "-" + session.getEndPage()
-                                + " · Language: " + LANGUAGE_NAMES.getOrDefault(session.getLanguage(), session.getLanguage()),
+                                + " · Language: " + com.booki.agent.Languages.name(session.getLanguage()),
                         "Agent: " + agentService.effectiveSnapshot(session).getName()
                 )),
                 new PdfReportBuilder.Section("Progress", List.of(

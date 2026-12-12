@@ -7,7 +7,6 @@ import com.booki.domain.SkillKey;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * Builds the two texts of an agent turn (ADR-035, docs/prompts.md).
@@ -23,9 +22,6 @@ import java.util.Map;
  */
 @Component
 public class AgentPromptBuilder {
-
-    private static final Map<String, String> LANGUAGE_NAMES = Map.of(
-            "en", "English", "es", "Spanish", "fr", "French");
 
     private final SystemAgents systemAgents;
     private final SkillCatalog skillCatalog;
@@ -122,6 +118,6 @@ public class AgentPromptBuilder {
     }
 
     static String languageName(String language) {
-        return LANGUAGE_NAMES.getOrDefault(language, "English");
+        return Languages.name(language);
     }
 }

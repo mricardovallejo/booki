@@ -1,5 +1,7 @@
 package com.booki.config;
 
+import org.springframework.ai.anthropic.AnthropicCacheOptions;
+import org.springframework.ai.anthropic.AnthropicCacheStrategy;
 import org.springframework.ai.anthropic.AnthropicChatModel;
 import org.springframework.ai.anthropic.AnthropicChatOptions;
 import org.springframework.ai.chat.model.ChatModel;
@@ -36,7 +38,14 @@ public class AiClientsConfig {
     /** Placeholder so clients can be built without a key; the provider answers 401. */
     private static final String MISSING_KEY = "missing-api-key";
 
-    /** {@code base-url} is blank in every real setup; tests point it at a local stub. */
+    /**
+     * Claude caches only what the request marks (ADR-035, docs/prompts.md):
+     * CONVERSATION_HISTORY puts breakpoints on the tools, the system prompt and
+     * the conversation so far — so from the second turn the agent, its skills,
+     * the pages and the history are read from cache (~0.1x the input price)
+     * and only the new message is paid in full. {@code base-url} is blank in
+     * every real setup; tests point it at a local stub.
+     */
     @Bean
     ChatModel claudeChatModel(@Value("${booki.ai.claude.api-key:}") String apiKey,
                               @Value("${booki.ai.claude.base-url:}") String baseUrl,
@@ -45,7 +54,10 @@ public class AiClientsConfig {
                 .apiKey(keyOrPlaceholder(apiKey))
                 .model(model)
                 .maxTokens(CHAT_MAX_TOKENS)
-                .timeout(TIMEOUT);
+                .timeout(TIMEOUT)
+                .cacheOptions(AnthropicCacheOptions.builder()
+                        .strategy(AnthropicCacheStrategy.CONVERSATION_HISTORY)
+                        .build());
         if (baseUrl != null && !baseUrl.isBlank()) {
             options.baseUrl(baseUrl);
         }

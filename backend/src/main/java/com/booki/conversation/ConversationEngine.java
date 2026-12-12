@@ -16,6 +16,7 @@ import com.booki.repository.MessageRepository;
 import com.booki.repository.SessionRepository;
 import com.booki.service.AgentService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -99,10 +100,7 @@ public class ConversationEngine {
         AgentSnapshot agent = agentService.effectiveSnapshot(session);
         AgentPromptBuilder.AgentPrompt texts = promptBuilder.build(session, agent, content, requestedSkill, request.text());
 
-        List<org.springframework.ai.chat.messages.Message> messages = new ArrayList<>();
-        messages.add(new SystemMessage(texts.system()));
-        messages.addAll(history);
-        messages.add(userTurn(texts.user(), content));
+        List<org.springframework.ai.chat.messages.Message> messages = assemble(texts, history, content);
 
         SkillTools tools = new SkillTools(skillCatalog);
         long startedAt = System.currentTimeMillis();
@@ -111,7 +109,9 @@ public class ConversationEngine {
             // A Prompt built from Message objects is sent as is. Passing the text
             // through .system(String)/.user(String) would run it through the template
             // engine, and a "{" in a PDF or an agent would break rendering.
-            answer = chatClients.get(provider).prompt(new Prompt(messages)).tools(tools).call().content();
+            ChatClient.ChatClientRequestSpec call = chatClients.get(provider).prompt(new Prompt(messages)).tools(tools);
+            chatClients.cacheOptions(provider, session.getId()).ifPresent(call::options);
+            answer = call.call().content();
         } catch (RuntimeException e) {
             log.error("agent.call failed provider={} agent={} durationMs={} cause={}", provider, agent.getName(),
                     System.currentTimeMillis() - startedAt, OutboundHttp.describeFailure(e));
@@ -146,12 +146,32 @@ public class ConversationEngine {
         return activityContentService.resolve(session.getDocument(), readsPdf, range.start(), range.end());
     }
 
-    private static UserMessage userTurn(String text, ActivityContent content) {
-        UserMessage.Builder builder = UserMessage.builder().text(text);
+    /**
+     * The message list, ordered for prompt caching (providers cache by prefix):
+     * system → [the PDF of the active pages] → history → this turn. The PDF goes
+     * up front, not on the current message, so it's part of the cached prefix
+     * instead of being re-sent at full price every turn. It's a user message
+     * plus a short assistant acknowledgement. The history is kept whole, even
+     * when it starts with a BooKI-only turn (a summary saved to the chat):
+     * Anthropic merges consecutive same-role turns and OpenAI doesn't require
+     * alternation, so dropping it would only lose context.
+     */
+    static List<org.springframework.ai.chat.messages.Message> assemble(
+            AgentPromptBuilder.AgentPrompt texts, List<org.springframework.ai.chat.messages.Message> history,
+            ActivityContent content) {
+        List<org.springframework.ai.chat.messages.Message> messages = new ArrayList<>();
+        messages.add(new SystemMessage(texts.system()));
         if (content instanceof ActivityContent.DocumentReference doc) {
-            builder.media(new Media(PDF, new ByteArrayResource(doc.pdfBytes())));
+            String range = doc.startPage() + "-" + doc.endPage();
+            messages.add(UserMessage.builder()
+                    .text("The reader's active pages (" + range + ") are attached as a PDF.")
+                    .media(new Media(PDF, new ByteArrayResource(doc.pdfBytes())))
+                    .build());
+            messages.add(new AssistantMessage("I have pages " + range + "."));
         }
-        return builder.build();
+        messages.addAll(history);
+        messages.add(new UserMessage(texts.user()));
+        return messages;
     }
 
     /** Most recent {@code historyWindow} messages, in chronological order, as Spring AI messages. */

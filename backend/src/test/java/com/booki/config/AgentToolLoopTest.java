@@ -1,5 +1,6 @@
 package com.booki.config;
 
+import com.booki.agent.AgentChatClients;
 import com.booki.agent.SkillCatalog;
 import com.booki.agent.SkillTools;
 import com.booki.domain.SkillKey;
@@ -7,6 +8,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -18,6 +20,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -70,14 +73,17 @@ class AgentToolLoopTest {
         String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
 
         ChatModel model = new AiClientsConfig().kimiChatModel("test-key", baseUrl, "stub");
+        AgentChatClients clients = new AgentChatClients(Map.of("kimiChatModel", model), "kimi");
         SkillTools tools = new SkillTools(new SkillCatalog());
 
-        String answer = ChatClient.builder(model).build()
-                .prompt().user("Summarize").tools(tools).call().content();
+        ChatClient.ChatClientRequestSpec call = clients.get("kimi").prompt().user("Summarize").tools(tools);
+        clients.cacheOptions("kimi", 42L).ifPresent(call::options);
+        String answer = call.call().content();
 
         assertThat(answer).isEqualTo("Dense notes.");
         assertThat(requests).hasSize(2);
         assertThat(requests.get(0)).contains("\"loadSkill\"");                 // tool offered with its schema
+        assertThat(requests.get(0)).contains("\"prompt_cache_key\"", "booki-session-42");  // per-session cache key
         assertThat(requests.get(1)).contains("Condense the supplied pages");   // tool result sent back
         assertThat(tools.firstLoaded()).isEqualTo(SkillKey.SUMMARY);
     }
@@ -120,13 +126,15 @@ class AgentToolLoopTest {
                 .build();
 
         String answer = ChatClient.builder(model).build()
-                .prompt(new Prompt(List.of(withPdf))).tools(tools).call().content();
+                .prompt(new Prompt(List.of(new SystemMessage("You are BooKI. " + "Stable rules. ".repeat(200)), withPdf)))
+                .tools(tools).call().content();
 
         assertThat(answer).isEqualTo("Dense notes.");
         assertThat(requests).hasSize(2);
         assertThat(requests.get(0))
                 .contains("\"loadSkill\"")                      // tool offered
-                .contains("\"document\"", "application/pdf");   // the range travels as a PDF document block
+                .contains("\"document\"", "application/pdf")    // the range travels as a PDF document block
+                .contains("\"cache_control\"", "ephemeral");     // prompt-caching breakpoints
         assertThat(requests.get(1)).contains("tool_result", "Condense the supplied pages");
         assertThat(tools.firstLoaded()).isEqualTo(SkillKey.SUMMARY);
     }

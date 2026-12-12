@@ -62,7 +62,7 @@ class AgentPromptBuilderTest {
     @Test
     void pdfProvidersGetANoteInsteadOfTheText() {
         String system = builder.system(session("en"), coach(), new ActivityContent.DocumentReference(new byte[0], 3, 5));
-        assertThat(system).contains("active pages are 3-5", "attached to the reader's message as a PDF")
+        assertThat(system).contains("active pages are 3-5", "the PDF at the start of the conversation")
                 .doesNotContain("BEGIN DOCUMENT");
     }
 

@@ -3,10 +3,14 @@ package com.booki.agent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 
@@ -27,6 +31,8 @@ public class AgentChatClients {
     private static final Set<String> READS_PDF = Set.of("claude", "openai");
 
     private final Map<String, ChatClient> clients = new TreeMap<>();
+    /** OpenAI and Kimi: automatic prefix caching, helped by a per-session cache key. */
+    private final Set<String> openAiCompatible = new HashSet<>();
     private final String defaultProvider;
 
     public AgentChatClients(Map<String, ChatModel> chatModels,
@@ -34,6 +40,9 @@ public class AgentChatClients {
         chatModels.forEach((beanName, model) -> {
             String key = beanName.endsWith(SUFFIX) ? beanName.substring(0, beanName.length() - SUFFIX.length()) : beanName;
             clients.put(key, ChatClient.builder(model).build());
+            if (model instanceof OpenAiChatModel) {
+                openAiCompatible.add(key);
+            }
         });
         this.defaultProvider = defaultProvider;
         log.info("agent.clients providers={} default={}", clients.keySet(), defaultProvider);
@@ -49,6 +58,20 @@ public class AgentChatClients {
             throw new IllegalStateException("No chat client for provider " + resolveName(requested));
         }
         return client;
+    }
+
+    /**
+     * Per-request options for prompt caching, when the provider wants any.
+     * Claude needs none here (its cache breakpoints are default options, see
+     * AiClientsConfig); OpenAI and Kimi cache automatically by prefix, and a
+     * stable {@code prompt_cache_key} per session keeps a session's turns on the
+     * same cache; Ollama: nothing (dev only).
+     */
+    public Optional<OpenAiChatOptions.Builder> cacheOptions(String requested, Long sessionId) {
+        if (!openAiCompatible.contains(resolveName(requested))) {
+            return Optional.empty();
+        }
+        return Optional.of(OpenAiChatOptions.builder().promptCacheKey("booki-session-" + sessionId));
     }
 
     public boolean readsPdf(String requested) {

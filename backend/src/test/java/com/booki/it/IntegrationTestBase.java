@@ -78,6 +78,9 @@ public abstract class IntegrationTestBase {
     protected FakeAiProvider fakeAi;
 
     @Autowired
+    protected FakeChatModel fakeChat;
+
+    @Autowired
     protected FakeSpeechToTextProvider fakeStt;
 
     @Autowired
@@ -97,6 +100,7 @@ public abstract class IntegrationTestBase {
     void resetFakes() {
         rest = new HttpClient("http://localhost:" + port);
         fakeAi.clear();
+        fakeChat.clear();
         fakeStt.clear();
         fakeTts.clear();
     }
@@ -114,6 +118,12 @@ public abstract class IntegrationTestBase {
         @Bean("fake")
         FakeAiProvider fakeAiProvider() {
             return new FakeAiProvider();
+        }
+
+        /** "fakeChatModel" → provider key "fake" in AgentChatClients (the agent conversation, ADR-035). */
+        @Bean
+        FakeChatModel fakeChatModel(FakeAiProvider fakeAiProvider) {
+            return new FakeChatModel(fakeAiProvider);
         }
 
         @Bean

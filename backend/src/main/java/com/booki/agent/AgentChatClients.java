@@ -1,0 +1,57 @@
+package com.booki.agent;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * One {@link ChatClient} per provider, built once at startup — a ChatClient is
+ * immutable and thread-safe, so it's shared by every session on that provider.
+ * Keys come from the {@code <key>ChatModel} bean names ("claude", "openai",
+ * "kimi", "ollama"; tests add "fake"). A session's {@code aiProvider} picks
+ * one; null or unknown falls back to {@code booki.ai.default-provider}.
+ */
+@Slf4j
+@Component
+public class AgentChatClients {
+
+    private static final String SUFFIX = "ChatModel";
+
+    /** Providers that read the PDF slice itself; the others get extracted text (ADR-025/028). */
+    private static final Set<String> READS_PDF = Set.of("claude", "openai");
+
+    private final Map<String, ChatClient> clients = new TreeMap<>();
+    private final String defaultProvider;
+
+    public AgentChatClients(Map<String, ChatModel> chatModels,
+                            @Value("${booki.ai.default-provider}") String defaultProvider) {
+        chatModels.forEach((beanName, model) -> {
+            String key = beanName.endsWith(SUFFIX) ? beanName.substring(0, beanName.length() - SUFFIX.length()) : beanName;
+            clients.put(key, ChatClient.builder(model).build());
+        });
+        this.defaultProvider = defaultProvider;
+        log.info("agent.clients providers={} default={}", clients.keySet(), defaultProvider);
+    }
+
+    public String resolveName(String requested) {
+        return requested != null && clients.containsKey(requested) ? requested : defaultProvider;
+    }
+
+    public ChatClient get(String requested) {
+        ChatClient client = clients.get(resolveName(requested));
+        if (client == null) {
+            throw new IllegalStateException("No chat client for provider " + resolveName(requested));
+        }
+        return client;
+    }
+
+    public boolean readsPdf(String requested) {
+        return READS_PDF.contains(resolveName(requested));
+    }
+}

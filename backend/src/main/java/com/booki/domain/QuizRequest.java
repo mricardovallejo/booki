@@ -35,7 +35,7 @@ public class QuizRequest {
     private Integer endPage;
 
     @Column(nullable = false, length = 20)
-    private String difficulty;
+    private String difficulty = "medium";
 
     @Column(nullable = false, name = "question_count")
     private Integer questionCount;

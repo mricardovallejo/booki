@@ -38,7 +38,7 @@ public class QuizAttempt {
     private String answer;
 
     @Column(nullable = false, length = 20)
-    private String difficulty;
+    private String difficulty = "medium";
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "ai_profile_id")
@@ -56,4 +56,8 @@ public class QuizAttempt {
     @CreationTimestamp
     @Column(nullable = false, updatable = false, name = "created_at")
     private Instant createdAt;
+
+    /** The agent that asked and graded it (ADR-035). */
+    @Column(length = 120, name = "agent_name")
+    private String agentName;
 }

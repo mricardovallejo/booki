@@ -161,7 +161,7 @@ class SessionConversationIT extends IntegrationTestBase {
                 "BEGIN DOCUMENT", "Page one text about bees");
         assertThat(call.userMessage()).isEqualTo("What are these pages about?\n\n(Reply in English.)");
         // The agent gets loadSkill as a tool.
-        assertThat(fakeChat.lastToolNames()).containsExactly("loadSkill");
+        assertThat(fakeChat.lastToolNames()).containsExactlyInAnyOrder("loadSkill", "gradeQuizAnswer");
     }
 
     @Test
@@ -248,7 +248,6 @@ class SessionConversationIT extends IntegrationTestBase {
                 .doesNotContain("Page one text about bees");
 
         GenerateQuizRequest quiz = new GenerateQuizRequest();
-        quiz.setDifficulty("easy");
         quiz.setQuestionCount(2);
         quiz.setStartPage(2);
         quiz.setEndPage(3);
@@ -282,7 +281,6 @@ class SessionConversationIT extends IntegrationTestBase {
         patchPage(user, sessionId, 3);
 
         GenerateQuizRequest quiz = new GenerateQuizRequest();
-        quiz.setDifficulty("hard");
         quiz.setQuestionCount(3);
         quiz.setStartPage(1);
         quiz.setEndPage(3);
@@ -300,7 +298,6 @@ class SessionConversationIT extends IntegrationTestBase {
         answer.setPageNumber(2);
         answer.setQuestion("What is on page 2?");
         answer.setAnswer("hives");
-        answer.setDifficulty("hard");
         answer.setQuizRequestId(quizRequestId);
         rest.exchange("/api/sessions/" + sessionId + "/quiz/answer", HttpMethod.POST,
                 new HttpEntity<>(answer, auth(user.token())), com.booki.dto.QuizAnswerResponse.class);

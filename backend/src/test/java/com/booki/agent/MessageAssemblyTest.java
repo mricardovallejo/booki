@@ -1,6 +1,5 @@
-package com.booki.conversation;
+package com.booki.agent;
 
-import com.booki.agent.AgentPromptBuilder;
 import com.booki.ai.ActivityContent;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -15,12 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class MessageAssemblyTest {
 
-    private static final AgentPromptBuilder.AgentPrompt TEXTS = new AgentPromptBuilder.AgentPrompt("SYSTEM", "NOW");
 
     @Test
     void pdfGoesRightAfterTheSystemPromptNotOnTheCurrentTurn() {
         List<Message> history = List.of(new UserMessage("q1"), new AssistantMessage("a1"));
-        List<Message> messages = ConversationEngine.assemble(TEXTS, history,
+        List<Message> messages = AgentCall.assemble("SYSTEM", history, "NOW",
                 new ActivityContent.DocumentReference(new byte[]{1, 2}, 3, 4));
 
         assertThat(messages).extracting(Message::getMessageType).containsExactly(
@@ -34,7 +32,7 @@ class MessageAssemblyTest {
 
     @Test
     void textProvidersGetNoDocumentMessages() {
-        List<Message> messages = ConversationEngine.assemble(TEXTS, List.of(), new ActivityContent.PlainText("pages"));
+        List<Message> messages = AgentCall.assemble("SYSTEM", List.of(), "NOW", new ActivityContent.PlainText("pages"));
         assertThat(messages).hasSize(2);
         assertThat(messages.get(0)).isInstanceOf(SystemMessage.class);
     }
@@ -43,7 +41,7 @@ class MessageAssemblyTest {
     void historyStartingWithABookiOnlyTurnIsKept() {
         // e.g. a summary saved to the chat: it must stay, so later turns know about it.
         List<Message> history = List.of(new AssistantMessage("Summary of the pages."), new UserMessage("q"));
-        List<Message> messages = ConversationEngine.assemble(TEXTS, history,
+        List<Message> messages = AgentCall.assemble("SYSTEM", history, "NOW",
                 new ActivityContent.DocumentReference(new byte[]{1}, 1, 1));
         assertThat(messages.get(3).getText()).isEqualTo("Summary of the pages.");
     }

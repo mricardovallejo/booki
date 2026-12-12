@@ -60,6 +60,7 @@ public class ReportServiceImpl implements ReportService {
     private final SentReportRepository sentReportRepository;
     private final SessionProgressCalculator progressCalculator;
     private final PdfReportBuilder pdfReportBuilder;
+    private final com.booki.service.AgentService agentService;
     private final AiProviderRegistry aiProviderRegistry;
     private final PromptAssembler promptAssembler;
     private final PageRangeResolver pageRangeResolver;
@@ -94,16 +95,14 @@ public class ReportServiceImpl implements ReportService {
         String email = requireValidEmail(request.getEmail());
 
         Document document = documentRepository.findById(session.getDocument().getId()).orElse(null);
-        AiProfile profile = session.getAiProfile();
         SessionProgressResponse progress = progressCalculator.compute(session);
 
         List<PdfReportBuilder.Section> sections = List.of(
                 new PdfReportBuilder.Section("Session", List.of(
                         "Document: " + (document != null ? document.getTitle() : "Unknown"),
                         "Pages: " + session.getStartPage() + "-" + session.getEndPage()
-                                + " · Difficulty: " + session.getDifficulty()
                                 + " · Language: " + LANGUAGE_NAMES.getOrDefault(session.getLanguage(), session.getLanguage()),
-                        "AI profile: " + (profile != null ? profile.getName() : "None selected")
+                        "Agent: " + agentService.effectiveSnapshot(session).getName()
                 )),
                 new PdfReportBuilder.Section("Progress", List.of(
                         "Pages read: " + progress.getPagesRead() + "/" + progress.getTotalPages() + " (" + progress.getPctRead() + "%)",
@@ -175,7 +174,6 @@ public class ReportServiceImpl implements ReportService {
                 sessionLines.add("Pages actually covered: " + coveredStart + "-" + coveredEnd);
             }
             sessionLines.add("Requested questions: " + quizRequest.getQuestionCount() + " · Answered: " + attempts.size());
-            sessionLines.add("Requested difficulty: " + quizRequest.getDifficulty());
         } else {
             sessionLines.add("Pages covered (requested range not recorded): " + coveredStart + "-" + coveredEnd);
             sessionLines.add("Answered: " + attempts.size());
@@ -192,7 +190,8 @@ public class ReportServiceImpl implements ReportService {
         for (int i = 0; i < attempts.size(); i++) {
             QuizAttempt a = attempts.get(i);
             sections.add(new PdfReportBuilder.Section(
-                    "Question " + (i + 1) + " — Page " + a.getPageNumber() + " (" + a.getDifficulty() + ")",
+                    "Question " + (i + 1) + " — Page " + a.getPageNumber()
+                            + (a.getAgentName() != null ? " (" + a.getAgentName() + ")" : ""),
                     List.of(
                             "Q: " + a.getQuestion(),
                             "Answer: " + a.getAnswer(),

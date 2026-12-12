@@ -22,11 +22,21 @@ import java.util.Map;
 public class SkillCatalog {
 
     private final Map<SkillKey, Skill> skills = new EnumMap<>(SkillKey.class);
+    private final String quizGrading;
 
     public SkillCatalog() {
         for (SkillKey key : SkillKey.values()) {
             skills.put(key, load(key));
         }
+        this.quizGrading = read("skills/quiz-grading.md");
+    }
+
+    /**
+     * How the quiz skill grades an answer — the same text for the quiz panel and
+     * the chat. Ends with the SCORE/FEEDBACK format the backend parses.
+     */
+    public String quizGrading() {
+        return quizGrading;
     }
 
     /** Every skill, in enum order — stable, so prompt sections built from it are too. */
@@ -38,14 +48,17 @@ public class SkillCatalog {
         return skills.get(key);
     }
 
-    private static Skill load(SkillKey key) {
-        String path = "skills/" + key.wire() + ".md";
-        String content;
+    private static String read(String path) {
         try {
-            content = new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
+            return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new UncheckedIOException("Missing skill file " + path, e);
         }
+    }
+
+    private static Skill load(SkillKey key) {
+        String path = "skills/" + key.wire() + ".md";
+        String content = read(path);
         Frontmatter fm = Frontmatter.read(content);
         for (String required : List.of("name", "command", "kind", "description")) {
             if (fm.get(required) == null) {

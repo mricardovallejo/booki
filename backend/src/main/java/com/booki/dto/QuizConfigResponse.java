@@ -6,9 +6,8 @@ import lombok.Data;
 @Data
 @AllArgsConstructor
 public class QuizConfigResponse {
-    private Long aiProfileId;
-    private String profileName;
-    private String difficulty;
+    /** The agent that wrote the questions (and will grade the answers). */
+    private String agentName;
     private Integer questionCount;
     private Integer startPage;
     private Integer endPage;

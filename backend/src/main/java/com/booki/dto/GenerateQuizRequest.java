@@ -9,8 +9,6 @@ import lombok.Data;
 @Data
 public class GenerateQuizRequest {
 
-    @Pattern(regexp = "easy|medium|hard")
-    private String difficulty;
 
     @Min(1)
     @Max(20)

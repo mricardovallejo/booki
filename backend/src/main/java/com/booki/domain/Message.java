@@ -35,8 +35,8 @@ public class Message {
     private String message;
 
     /** The skill this turn ran (requested or loaded by the agent), if any — ADR-035. */
-    @Enumerated(EnumType.STRING)
-    @Column(length = 20)
+    @Convert(converter = SkillKeyConverter.class)
+    @Column(length = SkillKey.MAX_LENGTH)
     private SkillKey skill;
 
     @CreationTimestamp

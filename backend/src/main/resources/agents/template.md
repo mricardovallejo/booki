@@ -1,6 +1,8 @@
 ---
-name: My teacher
+name: My agent
+description: (one line: what this agent is for)
 fixed-skills: [explain]
+skills: [explain, summary, mnemonic, quiz, discussion]
 ---
 
 ## Personality

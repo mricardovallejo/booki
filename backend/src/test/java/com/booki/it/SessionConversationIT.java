@@ -53,7 +53,7 @@ class SessionConversationIT extends IntegrationTestBase {
         assertThat(session.getEndPage()).isEqualTo(1);
         assertThat(session.getTitle()).contains("(pages 1-1)");
         assertThat(session.getAiProvider()).isEqualTo("fake");
-        assertThat(session.getSkills()).containsExactly("explain", "summary", "mnemonic", "quiz");
+        assertThat(session.getSkills()).containsExactly("explain", "summary", "mnemonic", "quiz", "discussion");
         assertThat(session.getAgentId()).isZero();
         assertThat(session.getAgentName()).isEqualTo("BooKI");
     }
@@ -390,7 +390,7 @@ class SessionConversationIT extends IntegrationTestBase {
         assertThat(context.agentSystem()).isTrue();
         assertThat(context.agentSnapshotAt()).isNotNull();
         assertThat(context.language()).isEqualTo("en");
-        assertThat(context.fixedSkills()).extracting(SkillResponse::key).containsExactly("explain");
+        assertThat(context.fixedSkills()).extracting(SkillResponse::key).containsExactly("explain", "discussion");
         assertThat(context.onDemandSkills()).extracting(SkillResponse::key).containsExactly("summary", "mnemonic", "quiz");
     }
 

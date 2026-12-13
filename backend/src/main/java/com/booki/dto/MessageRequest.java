@@ -15,11 +15,11 @@ public class MessageRequest {
     private String inputType = "TEXT";
 
     /**
-     * Optional skill key (explain/summary/mnemonic/quiz), set by a quick action
+     * Optional skill key (a core skill such as explain/summary/mnemonic/quiz/discussion, or one of the agent's own), set by a quick action
      * or a slash command to run that skill directly. Omitted for normal chat,
      * where the agent decides (ADR-035).
      */
-    @Pattern(regexp = "explain|summary|mnemonic|quiz", message = "must be one of explain, summary, mnemonic, quiz")
+    @Pattern(regexp = "[a-z][a-z0-9_]{0,39}", message = "must be a skill key")
     private String skill;
 
     /**

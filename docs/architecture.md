@@ -31,9 +31,10 @@ booki/
 
 The reading **Session** is the context. Every way of talking to BooKI —
 typing, a quick-action button, or speaking — converges on one
-**`ConversationEngine`**, which runs the session's **agent** (a teacher written
-in Markdown, snapshotted when the session starts) with its **skills** on an
-**AI provider** (ADR-035, branch `BookiAgentic`).
+**`ConversationEngine`**, which runs the session's **agent** (a reading
+companion written in Markdown, snapshotted when the session starts) with its
+**skills** — core ones shipped as files, plus the user's own — on an **AI
+provider** (ADR-035, ADR-036).
 
 Sessions are open-ended: `startPage` is just where the session opens (not a
 locked range — `CreateSessionModal` doesn't even ask for it), `endPage` is a

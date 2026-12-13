@@ -38,11 +38,24 @@ public class AgentSnapshot {
     private String content;
 
     /** Sorted, comma-separated wire names, as in {@code agents.fixed_skills}. */
-    @Column(name = "agent_fixed_skills", length = 120, nullable = false)
+    @Column(name = "agent_fixed_skills", length = 400, nullable = false)
     private String fixedSkills;
 
     @Column(name = "agent_snapshot_at", nullable = false)
     private Instant snapshotAt;
+
+    /**
+     * The user skills this agent can use, frozen with it (ADR-036): JSON, see
+     * {@link com.booki.agent.SnapshotSkills}. Null = core skills only.
+     */
+    @Column(name = "agent_skills", columnDefinition = "TEXT")
+    private String skills;
+
+    /** Without user skills — BooKI and agents that only use core skills. */
+    public AgentSnapshot(Long agentId, String name, Boolean system, String content, String fixedSkills,
+                         Instant snapshotAt) {
+        this(agentId, name, system, content, fixedSkills, snapshotAt, null);
+    }
 
     public boolean isSystem() {
         return Boolean.TRUE.equals(system);

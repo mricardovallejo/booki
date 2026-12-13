@@ -1,12 +1,17 @@
 package com.booki.service.impl;
 
 import com.booki.agent.AgentMarkdown;
+import com.booki.agent.Skill;
+import com.booki.agent.SkillCatalog;
+import com.booki.agent.SkillMarkdown;
+import com.booki.agent.SnapshotSkills;
 import com.booki.agent.SystemAgents;
 import com.booki.domain.Agent;
 import com.booki.domain.AgentSnapshot;
 import com.booki.domain.Session;
 import com.booki.domain.SkillKey;
 import com.booki.domain.User;
+import com.booki.domain.UserSkill;
 import com.booki.dto.AgentRequest;
 import com.booki.dto.AgentResponse;
 import com.booki.dto.AgentSummaryResponse;
@@ -14,6 +19,7 @@ import com.booki.dto.AgentTemplateResponse;
 import com.booki.repository.AgentRepository;
 import com.booki.repository.SessionRepository;
 import com.booki.repository.UserRepository;
+import com.booki.repository.UserSkillRepository;
 import com.booki.service.AgentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
@@ -24,17 +30,21 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class AgentServiceImpl implements AgentService {
 
-    static final String DEFAULT_NAME = "My teacher";
+    static final String DEFAULT_NAME = "My agent";
 
     private final AgentRepository agentRepository;
     private final UserRepository userRepository;
     private final SessionRepository sessionRepository;
     private final SystemAgents systemAgents;
+    private final SkillCatalog skillCatalog;
+    private final UserSkillRepository userSkillRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -42,8 +52,9 @@ public class AgentServiceImpl implements AgentService {
         Long defaultId = defaultIdOf(user(userId));
         List<AgentSummaryResponse> result = new ArrayList<>();
         result.add(bookiSummary(defaultId));
+        Set<String> mine = userSkillKeys(userId);
         agentRepository.findByUserIdOrderByIdAsc(userId)
-                .forEach(a -> result.add(summary(a, defaultId)));
+                .forEach(a -> result.add(summary(a, defaultId, mine)));
         return result;
     }
 
@@ -164,8 +175,15 @@ public class AgentServiceImpl implements AgentService {
                 String.join(",", wire(systemAgents.bookiFixedSkills())), at);
     }
 
-    private static AgentSnapshot snapshotOf(Agent agent, Instant at) {
-        return new AgentSnapshot(agent.getId(), agent.getName(), false, agent.getContent(), agent.getFixedSkills(), at);
+    /** Freezes the agent and the user skills it lists (ADR-036); core skills are read live from the classpath. */
+    private AgentSnapshot snapshotOf(Agent agent, Instant at) {
+        List<String> keys = skillCatalog.userSkillKeys(agent.getContent()).stream().map(SkillKey::wire).toList();
+        List<Skill> skills = keys.isEmpty() ? List.of()
+                : userSkillRepository.findByUserIdAndKeyIn(agent.getUser().getId(), keys).stream()
+                        .map(row -> SkillMarkdown.parseUser(row.skillKey(), row.getContent()))
+                        .toList();
+        return new AgentSnapshot(agent.getId(), agent.getName(), false, agent.getContent(), agent.getFixedSkills(),
+                at, SnapshotSkills.write(skills));
     }
 
     // ------------------------------------------------------------------
@@ -210,13 +228,22 @@ public class AgentServiceImpl implements AgentService {
                 defaultId == SystemAgents.BOOKI_ID, wire(systemAgents.bookiFixedSkills()), Instant.EPOCH);
     }
 
-    private static AgentSummaryResponse summary(Agent a, Long defaultId) {
+    /** Fixed skills that resolve — core or the owner's own; a misspelled key is not shown as a skill. */
+    private AgentSummaryResponse summary(Agent a, Long defaultId, Set<String> mine) {
+        List<String> fixed = AgentMarkdown.skillsFromColumn(a.getFixedSkills()).stream()
+                .filter(k -> skillCatalog.isCore(k) || mine.contains(k.wire()))
+                .map(SkillKey::wire).toList();
         return new AgentSummaryResponse(a.getId(), a.getName(), false, a.getId().equals(defaultId),
-                wire(AgentMarkdown.skillsFromColumn(a.getFixedSkills())), a.getUpdatedAt());
+                fixed, a.getUpdatedAt());
     }
 
-    private static AgentResponse full(Agent a, Long defaultId) {
-        AgentSummaryResponse s = summary(a, defaultId);
+    private Set<String> userSkillKeys(Long userId) {
+        return userSkillRepository.findByUserIdOrderByIdAsc(userId).stream()
+                .map(UserSkill::getKey).collect(Collectors.toSet());
+    }
+
+    private AgentResponse full(Agent a, Long defaultId) {
+        AgentSummaryResponse s = summary(a, defaultId, userSkillKeys(a.getUser().getId()));
         return new AgentResponse(s.id(), s.name(), false, s.isDefault(), s.fixedSkills(), s.updatedAt(), a.getContent());
     }
 

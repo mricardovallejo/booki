@@ -42,7 +42,7 @@ public class Agent {
      * names ({@code "explain,quiz"}). Denormalized so listing agents never
      * parses Markdown.
      */
-    @Column(nullable = false, length = 120, name = "fixed_skills")
+    @Column(nullable = false, length = 400, name = "fixed_skills")
     private String fixedSkills = "";
 
     @CreationTimestamp

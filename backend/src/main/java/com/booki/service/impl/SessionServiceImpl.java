@@ -125,8 +125,8 @@ public class SessionServiceImpl implements SessionService {
                 agent.getSnapshotAt(),
                 session.getLanguage(),
                 session.getDocument().getTitle(),
-                skillCatalog.all().stream().filter(s -> fixed.contains(s.key())).map(SkillResponse::of).toList(),
-                skillCatalog.all().stream().filter(s -> !fixed.contains(s.key())).map(SkillResponse::of).toList());
+                skillCatalog.toolbox(agent).stream().filter(s -> fixed.contains(s.key())).map(SkillResponse::of).toList(),
+                skillCatalog.toolbox(agent).stream().filter(s -> !fixed.contains(s.key())).map(SkillResponse::of).toList());
     }
 
     @Override
@@ -230,7 +230,7 @@ public class SessionServiceImpl implements SessionService {
         AgentSnapshot agent = agentService.effectiveSnapshot(session);
         response.setAgentId(agentIdOf(agent));
         response.setAgentName(agent.getName());
-        response.setSkills(skillCatalog.all().stream().map(s -> s.key().wire()).toList());
+        response.setSkills(skillCatalog.toolbox(agent).stream().map(s -> s.key().wire()).toList());
         response.setLanguage(session.getLanguage());
         response.setAiProvider(aiProviderRegistry.resolveName(session.getAiProvider()));
         response.setCreatedAt(session.getCreatedAt());

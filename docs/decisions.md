@@ -859,3 +859,82 @@ will use SSE, which every browser supports.
   - **Known limits**: tool calls are not stored, so a skill loaded with
     `loadSkill` is reloaded when needed in a later turn; the chat has no page
     cap on the activity range (the summary is capped at 50 pages).
+
+## ADR-036: BooKI is a companion; skills become data; agents and skills are shared through LibraryIA
+
+- **Context**: ADR-035 made the session run one agent that picks skills, but
+  skills are a Java enum (`SkillKey`) mirrored in the frontend, the API
+  validation and the mock, and only BooKI ships with the app. Adding a domain
+  (a language teacher, a Colombian law professor) would mean code changes in
+  five places per skill, and every user would get every skill in the prompt.
+  Users also want to share what they write.
+- **Decision**:
+  - **BooKI is a companion, not a teacher**: it reads alongside the reader and
+    teaches when needed. It stays the only agent in code, private, always
+    available. Every other agent (Teacher, Language teacher, Law professor…)
+    is content, not code.
+  - **Direct agents, not subagents.** A session is about one document, so the
+    reader picks the agent for the session. BooKI never routes between agents:
+    listing every available agent in its prompt would bring back the bloat
+    ADR-035 removed, and a wrong route is confusing. Instead:
+    `/agent <name>` switches agent mid-session (the switch is marked in the
+    chat), and BooKI may *suggest* an agent; the reader decides. Agents stay
+    plain `.md`, so real orchestration can be added later without rework.
+  - **Skills are data.** Core skills (explain, summary, mnemonic, quiz,
+    discussion) stay `.md` files on the classpath, discovered by folder scan,
+    and count as verified; only `quiz` is bound to Java code. User skills live
+    in a `skills` table and are always `text` — a user writes instructions,
+    never code. A skill's frontmatter carries its quick-action label and text
+    (en/es/fr), so the frontend renders skills from `/api/skills` with no
+    hard-coded list. The key is a string; `SkillKey` goes away.
+  - **Agents declare their toolbox**: `skills: [...]` in the frontmatter (core
+    + the owner's skills), plus `fixed-skills`. The prompt only indexes the
+    agent's own skills. New `agents.description` (search, suggestions).
+  - **Sessions snapshot skills too**: `sessions.agent_skills` (JSON of the
+    non-core skills' instructions at session start), so editing or deleting a
+    skill never changes a running session or its cached prefix.
+  - **LibraryIA** — the shared library of agents and skills
+    (`library_items`, `library_versions`, `library_reports`):
+    - Anyone publishes. A version is immutable and carries a **bundle** (the
+      agent plus the skills it uses), so a published agent survives its
+      author deleting a skill.
+    - **Only verified versions run.** A verified version can be used directly
+      (`agents.library_version_id`, read-only, offered an update when a newer
+      verified version exists) or duplicated into personal agents/skills.
+      Unverified items are read-only: readers can view and copy text by hand,
+      no "duplicate" — the manual step makes people read what they copy.
+    - **Personal agents and skills run only for their owner.**
+    - **Verified vs featured.** Verified items are found by search (e.g. the
+      Law professor, Colombia, in Spanish — useful to few). The admin can
+      mark a verified item **featured** (`library_items.featured`): it then
+      appears in every user's agent list next to BooKI without searching
+      (e.g. a Language teacher, a discussion companion). Featured agents are
+      best written in English; they still reply in the session language.
+    - **`library_items.language`** (es, en, fr…) tags the content's language
+      for search and filters.
+    - **No seed mechanism**: official agents go through the same publish and
+      verify flow as anyone's. The Neon preview branch is a copy of
+      production data, so approved items travel with it.
+    - **"Verified by BooKI"** badge per version; a new version starts
+      unverified. Users see the badge, not who verified (`verified_by` is
+      kept for the admin).
+    - **Admin review table** ("To verify"): type, title, author, version,
+      date, report count; filters new / updates / reported; actions View,
+      **View changes** (diff against the last verified version), Verify,
+      Hide. Reports hide nothing automatically; the admin decides.
+  - **Roles**: a `user_roles` table (user_id, role) rather than one column —
+    Spring Security already works with a set of authorities, and roles that
+    are not admin (e.g. a reviewer who can verify but not manage accounts)
+    need no migration. Every user implicitly has `USER`. Admins are seeded
+    from `BOOKI_ADMIN_EMAILS` at startup; no endpoint grants roles. Admin
+    endpoints use `@PreAuthorize` and read roles from the database, not the
+    JWT, so a revoked role takes effect immediately.
+  - **`users.verified_only`**: the account can use BooKI and verified agents
+    only, no personal agents or skills (for children).
+- **Phases**: (1) skills as data + personal skill editor + data-driven
+  frontend; (2) `/agent` and BooKI's suggestion; (3) LibraryIA, roles,
+  review table, `verified_only`; (4) first library agents published and verified
+  through the normal flow (Language teacher and a discussion companion
+  featured; Law professor, Colombia, verified only).
+- **Consequence**: adding an agent or a skill never needs a deploy. The cost
+  is moderation work, kept small by verifying per version with a diff.

@@ -1,34 +1,50 @@
 package com.booki.agent;
 
+import com.booki.domain.AgentSnapshot;
 import com.booki.domain.SkillKey;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.EnumMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 /**
- * The skills (ADR-035), one Markdown file per {@link SkillKey} under
- * {@code skills/}: frontmatter for the catalog (name, command, kind,
- * description), body for the instructions the agent reads. Read-only for users;
- * changed by editing the files and deploying. Loaded and validated at startup.
+ * The core skills (ADR-035, ADR-036): every {@code skills/<key>.md} on the
+ * classpath, discovered at startup — adding a core skill is adding a file.
+ * Frontmatter for the catalog, body for the instructions. Read-only; changed by
+ * editing the files and deploying. {@code quiz-grading.md} is not a skill: it is
+ * the quiz tool's grading text.
+ *
+ * <p>Also resolves an agent's <em>toolbox</em>: the skills it declared, core
+ * ones from here and the user's own from its session snapshot.
  */
 @Component
 public class SkillCatalog {
 
-    private final Map<SkillKey, Skill> skills = new EnumMap<>(SkillKey.class);
+    /** Skills backend code depends on: startup fails without them. */
+    private static final List<SkillKey> REQUIRED = List.of(SkillKey.QUIZ, SkillKey.SUMMARY);
+    /** Display order of the original skills; any other core skill follows alphabetically. */
+    private static final List<SkillKey> ORDER = List.of(
+            SkillKey.EXPLAIN, SkillKey.SUMMARY, SkillKey.MNEMONIC, SkillKey.QUIZ, SkillKey.DISCUSSION);
+    private static final String GRADING_FILE = "quiz-grading.md";
+
+    private final Map<SkillKey, Skill> core;
     private final String quizGrading;
 
     public SkillCatalog() {
-        for (SkillKey key : SkillKey.values()) {
-            skills.put(key, load(key));
-        }
-        this.quizGrading = read("skills/quiz-grading.md");
+        this.core = loadCore();
+        this.quizGrading = read(new ClassPathResource("skills/" + GRADING_FILE));
     }
 
     /**
@@ -39,38 +55,100 @@ public class SkillCatalog {
         return quizGrading;
     }
 
-    /** Every skill, in enum order — stable, so prompt sections built from it are too. */
+    /** Every core skill, in a stable order — prompt sections built from it are stable too. */
     public List<Skill> all() {
-        return List.copyOf(skills.values());
+        return List.copyOf(core.values());
     }
 
+    /** A core skill; throws for an unknown key (only used with the code-bound constants). */
     public Skill get(SkillKey key) {
-        return skills.get(key);
-    }
-
-    private static String read(String path) {
-        try {
-            return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Missing skill file " + path, e);
+        Skill skill = core.get(key);
+        if (skill == null) {
+            throw new IllegalArgumentException("Unknown core skill: " + key);
         }
+        return skill;
     }
 
-    private static Skill load(SkillKey key) {
-        String path = "skills/" + key.wire() + ".md";
-        String content = read(path);
-        Frontmatter fm = Frontmatter.read(content);
-        for (String required : List.of("name", "command", "kind", "description")) {
-            if (fm.get(required) == null) {
-                throw new IllegalStateException(path + ": frontmatter is missing '" + required + "'");
+    public Optional<Skill> find(SkillKey key) {
+        return Optional.ofNullable(core.get(key));
+    }
+
+    public boolean isCore(SkillKey key) {
+        return core.containsKey(key);
+    }
+
+    /**
+     * The skills an agent can use, in a stable order: the keys of its
+     * {@code skills:} line (all core skills when it has none), plus its fixed
+     * skills. Core keys resolve here, others from the snapshot's user skills;
+     * a key that resolves to nothing is dropped.
+     */
+    public List<Skill> toolbox(AgentSnapshot agent) {
+        AgentMarkdown.Meta meta = AgentMarkdown.parse(agent.getContent());
+        Map<SkillKey, Skill> userSkills = SnapshotSkills.read(agent.getSkills());
+
+        Set<SkillKey> keys = new LinkedHashSet<>(meta.skills().orElseGet(() -> List.copyOf(core.keySet())));
+        keys.addAll(AgentMarkdown.skillsFromColumn(agent.getFixedSkills()));
+
+        List<Skill> result = new ArrayList<>();
+        for (SkillKey key : keys) {
+            Skill skill = core.containsKey(key) ? core.get(key) : userSkills.get(key);
+            if (skill != null) {
+                result.add(skill);
             }
         }
-        if (!Arrays.asList("text", "tool").contains(fm.get("kind"))) {
-            throw new IllegalStateException(path + ": kind must be 'text' or 'tool'");
+        return result;
+    }
+
+    /** The user skill keys an agent's Markdown asks for — what a new session must snapshot. */
+    public List<SkillKey> userSkillKeys(String agentContent) {
+        AgentMarkdown.Meta meta = AgentMarkdown.parse(agentContent);
+        Set<SkillKey> keys = new LinkedHashSet<>(meta.skills().orElse(List.of()));
+        keys.addAll(meta.fixedSkills());
+        return keys.stream().filter(k -> !core.containsKey(k)).toList();
+    }
+
+    // ------------------------------------------------------------------
+
+    private static Map<SkillKey, Skill> loadCore() {
+        Resource[] files;
+        try {
+            files = new PathMatchingResourcePatternResolver().getResources("classpath*:skills/*.md");
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot list skills/*.md", e);
         }
-        if (fm.body().isBlank()) {
-            throw new IllegalStateException(path + ": no instructions");
+        List<Skill> skills = new ArrayList<>();
+        for (Resource file : files) {
+            String filename = file.getFilename();
+            if (filename == null || filename.equals(GRADING_FILE)) {
+                continue;
+            }
+            String stem = filename.substring(0, filename.length() - ".md".length());
+            if (!SkillKey.isValid(stem)) {
+                throw new IllegalStateException("skills/" + filename + ": file name is not a valid skill key");
+            }
+            skills.add(SkillMarkdown.parseCore(new SkillKey(stem), read(file), "skills/" + filename));
         }
-        return new Skill(key, fm.get("name"), fm.get("command"), fm.get("kind"), fm.get("description"), fm.body());
+        skills.sort(Comparator.comparingInt((Skill s) -> {
+            int i = ORDER.indexOf(s.key());
+            return i < 0 ? ORDER.size() : i;
+        }).thenComparing(Skill::key));
+
+        Map<SkillKey, Skill> byKey = new LinkedHashMap<>();
+        skills.forEach(s -> byKey.put(s.key(), s));
+        for (SkillKey required : REQUIRED) {
+            if (!byKey.containsKey(required)) {
+                throw new IllegalStateException("Missing core skill file skills/" + required.wire() + ".md");
+            }
+        }
+        return byKey;
+    }
+
+    private static String read(Resource resource) {
+        try {
+            return resource.getContentAsString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Missing skill file " + resource.getDescription(), e);
+        }
     }
 }

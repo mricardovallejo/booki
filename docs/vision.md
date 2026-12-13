@@ -12,7 +12,7 @@ PWA application.
 - Reading is never blocked: BooKI accompanies, it doesn't turn reading into homework.
 - The core unit is the **session**: an open-ended reading journey with its own context and a recorded reading-progress marker. AI activities run on a separate, reader-controlled page range.
 - Text and voice are the **same** conversation — one engine, one history, one context.
-- A session runs one **agent**: a teacher described in one short text (personality, how it explains, who reads, difficulty). **BooKI** is the built-in one; users can write their own (`docs/prompts.md`).
+- A session runs one **agent**: a reading companion described in one short text (personality, how it explains, who reads, difficulty, which skills it uses). **BooKI** is the built-in companion; users can write their own agents and skills, and later share them through LibraryIA (`docs/prompts.md`, ADR-036).
 - Explanation, summary, memory aids and quizzes are **skills** the agent picks during the conversation, not separate destinations.
 - The PDF stays the visual protagonist; the UI never becomes an LMS or a dashboard.
 

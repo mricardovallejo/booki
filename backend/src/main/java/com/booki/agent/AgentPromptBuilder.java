@@ -63,9 +63,10 @@ public class AgentPromptBuilder {
 
     String system(Session session, AgentSnapshot agent, ActivityContent content) {
         List<SkillKey> fixed = AgentMarkdown.skillsFromColumn(agent.getFixedSkills());
+        List<Skill> toolbox = skillCatalog.toolbox(agent);
         StringBuilder sb = agentHeader(agent);
 
-        List<Skill> always = skillCatalog.all().stream().filter(s -> fixed.contains(s.key())).toList();
+        List<Skill> always = toolbox.stream().filter(s -> fixed.contains(s.key())).toList();
         if (!always.isEmpty()) {
             sb.append("\n\n# Skills you always have");
             for (Skill skill : always) {
@@ -73,7 +74,7 @@ public class AgentPromptBuilder {
                         .append(skill.instructions());
             }
         }
-        List<Skill> others = skillCatalog.all().stream().filter(s -> !fixed.contains(s.key())).toList();
+        List<Skill> others = toolbox.stream().filter(s -> !fixed.contains(s.key())).toList();
         if (!others.isEmpty()) {
             sb.append("\n\n# Other skills\nCall loadSkill with the key before using one of these:");
             for (Skill skill : others) {
@@ -112,8 +113,8 @@ public class AgentPromptBuilder {
      */
     public String user(Session session, SkillKey requestedSkill, String readerText) {
         StringBuilder sb = new StringBuilder(readerText);
-        if (requestedSkill != null) {
-            Skill skill = skillCatalog.get(requestedSkill);
+        Skill skill = requestedSkill == null ? null : skillOf(session, requestedSkill);
+        if (skill != null) {
             sb.append("\n\n---\nUse your ").append(skill.name()).append(" skill for this reply:\n")
                     .append(skill.instructions());
         }
@@ -121,6 +122,23 @@ public class AgentPromptBuilder {
         // long prompt can lose to the model's instinct to mirror the reader.
         sb.append("\n\n").append(languageReminder(session));
         return sb.toString();
+    }
+
+    /**
+     * A skill of this session's agent — core, or one of the user skills frozen
+     * with it. Null when the agent can't use it (a past turn whose skill no
+     * longer resolves is rebuilt without its instructions).
+     */
+    private Skill skillOf(Session session, SkillKey key) {
+        AgentSnapshot agent = session.getAgent();
+        if (agent != null && agent.getContent() != null) {
+            for (Skill s : skillCatalog.toolbox(agent)) {
+                if (s.key().equals(key)) {
+                    return s;
+                }
+            }
+        }
+        return skillCatalog.find(key).orElse(null);
     }
 
     static String languageName(String language) {

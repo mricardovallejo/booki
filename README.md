@@ -27,8 +27,8 @@ BooKI puts a patient reading companion next to the page. You open a PDF — a
 textbook, a paper, a novel, your own notes — pick where to start, and read at
 your own pace. Whenever you want, you type or speak a question and BooKI answers
 using the pages around where you are. It can also quiz you on what you've
-already read, summarize a range of pages, or explain a tricky passage — all in
-the same conversation.
+already read, summarize a range of pages, explain a tricky passage, or simply
+discuss what the book is saying — all in the same conversation.
 
 Nothing about the reading is blocked or gated: BooKI travels along with you, it
 doesn't turn the book into homework.
@@ -43,7 +43,7 @@ your own tags, and "Long reads". Search by title to jump back in.
 
 ### Start reading anywhere in the book — a *session*
 A session is one open-ended reading journey. Choose the language BooKI replies in
-and which agent teaches it. The whole PDF stays available; BooKI just records how far you've read.
+and which agent reads with you. The whole PDF stays available; BooKI just records how far you've read.
 
 ![Create a session](docs/images/create-session.png)
 
@@ -72,15 +72,26 @@ leave the reader.
 
 ![Summary](docs/images/summary.png)
 
-### Pick your teacher — or write your own
-An **agent** is the teacher a session runs on: its personality, how it
-explains, who's reading and how demanding it is, all in one short text.
-**BooKI** is the built-in teacher; write your own from a guided template and
-keep a different one per subject you study. The agent picks the right
-**skill** — explain, summarize, build a memory aid, quiz you — or you ask for
-one with a button or a command like `/resumen`.
+### Pick who reads with you — or write your own
+An **agent** is the companion a session runs on: its personality, how it
+explains, who's reading, how demanding it is and which skills it uses, all in
+one short text. **BooKI** is the built-in companion — it reads alongside you,
+discusses, and teaches when it helps. Write your own agents from a guided
+template: a strict examiner for exam week, a language teacher, a specialist
+for one subject. The agent picks the right **skill** — explain, summarize,
+build a memory aid, quiz you, discuss — or you ask for one with a button or a
+command like `/resumen`.
 
 ![Agents](docs/images/agents.png)
+
+### Write your own skills
+A **skill** is a set of instructions an agent can use: "Vocabulary" for a
+language teacher, "Case analysis" for a law student. Write one in plain words,
+give it a slash command and a button for the chat, and add it to any of your
+agents. Your skills are yours alone, and a running session keeps them as they
+were when it started.
+
+![Skills](docs/images/skills.png)
 
 ### Follow your progress
 Each session tracks how far you've read, how many questions you've asked, and
@@ -97,7 +108,7 @@ Linux, or just use it in the browser.
 ## In four steps
 
 1. **Upload a PDF** from the home screen.
-2. **Create a session** — pick the agent and the language.
+2. **Create a session** — pick who reads with you and the language.
 3. **Read and ask** — move through the PDF and talk to BooKI by text or voice.
 4. **Check yourself** — run a quiz or ask for a summary on the pages you've read.
 
@@ -118,7 +129,7 @@ Linux, or just use it in the browser.
 
 A cloud-based conversational reading assistant: open-ended PDF reading sessions
 with a context-aware AI you talk to by text or voice, a unified conversation
-engine (text + voice) where one agent picks skills, per-session AI provider, quiz, progress
+engine (text + voice) where one agent picks skills (core and user-written), per-session AI provider, quiz, progress
 and reports, and cloud STT/TTS. One responsive web / PWA app for Android,
 Windows and Linux.
 
@@ -198,6 +209,7 @@ Turn the auto-added welcome document off with `WELCOME_DOCUMENT_ENABLED=false`.
 - [docs/backend.md](docs/backend.md) — backend details and AI configuration.
 - [docs/frontend.md](docs/frontend.md) — frontend details.
 - [docs/prompts.md](docs/prompts.md) — agents, skills, and how the prompt is built (prompt caching).
+- [docs/library-ia/](docs/library-ia/README.md) — drafts of the first shared agents and skills (LibraryIA).
 - [docs/ai-voice.md](docs/ai-voice.md) — AI and voice strategy.
 - [docs/decisions.md](docs/decisions.md) — architecture decisions.
 - [docs/agent-memory.md](docs/agent-memory.md) — compact summary.
@@ -208,18 +220,20 @@ Turn the auto-added welcome document off with `WELCOME_DOCUMENT_ENABLED=false`.
 
 Core product in place: authentication, PDF library and per-page extraction,
 open-ended reading sessions, agents and skills on Spring AI (ADR-035,
-`docs/prompts.md`), the unified conversation engine (text + voice + slash
+`docs/prompts.md`), skills as data with user-written skills (ADR-036), the unified conversation engine (text + voice + slash
 commands), per-session AI provider with prompt caching, quiz, progress, reports, and cloud
 STT/TTS. A post-review hardening pass (ADR-016) added `/actuator` auth, security
 headers/CSP, request validation, provider timeouts, transactions, an ESLint gate
 and a deploy-time test gate. Summaries stream as they're written; chat and
 voice replies come back whole — see [docs/ai-voice.md](docs/ai-voice.md) "Streaming".
 
-**In progress (branch `BookiAgentic`):** the agentic rework — agents and
-skills instead of profiles and prompt slots. Done: frontend, mock, API contract,
-`V2__agents.sql`, the Spring AI backend (agent conversation, skills as tools,
-prompt caching) and `V3__drop_profiles.sql`, which removes the old profile
-tables, plus the technical docs. Next: end-to-end testing with real keys and
-the visual guide.
+**In progress — LibraryIA (ADR-036, branch `library-ia`).** BooKI becomes a
+companion, and agents and skills become content people can share. Done
+(phase 1): skills as data (`V4__personal_skills.sql`), user skills with their
+editor, agent toolboxes (`skills: [...]`), the core *discussion* skill, and
+quick actions driven by the API. Next: `/agent` to switch agent mid-session
+and BooKI suggesting one (phase 2); LibraryIA itself — publish, verify,
+featured agents, roles, `verified_only` accounts (phase 3); the first verified
+agents (phase 4).
 
 </details>

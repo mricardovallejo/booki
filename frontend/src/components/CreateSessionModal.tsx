@@ -71,7 +71,7 @@ export default function CreateSessionModal({ document, onClose }: Props) {
         <p className="mt-1 text-sm text-booki-muted">{document.title}</p>
 
         <form onSubmit={onSubmit} className="mt-6 space-y-4">
-          <Field label="Agent — who teaches this session">
+          <Field label="Agent — who reads with you">
             <Select value={agentId ?? ''} onChange={(e) => setAgentId(e.target.value !== '' ? Number(e.target.value) : undefined)}>
               {agents.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -82,7 +82,7 @@ export default function CreateSessionModal({ document, onClose }: Props) {
             </Select>
             {agentsError && <p className="mt-1 text-xs text-rose-400">{agentsError}</p>}
             <p className="mt-1 text-xs text-white/50">
-              The agent defines tone, who is reading, and difficulty.{' '}
+              The agent defines tone, who is reading, difficulty and its skills.{' '}
               <Link to={ROUTES.agents} className="text-booki-accent hover:underline">
                 Manage agents →
               </Link>

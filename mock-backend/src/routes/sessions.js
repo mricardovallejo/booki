@@ -13,7 +13,7 @@ const {
 const { authMiddleware } = require('../middleware');
 const { buildPdf, coverColorFor, initialsFor } = require('../reports');
 const { BOOKI_AGENT_ID, snapshotAgent } = require('../agents');
-const { SKILLS, SKILL_KEYS, skillByKey } = require('../skills');
+const { toolboxOf } = require('../skills');
 
 const router = express.Router();
 
@@ -21,7 +21,13 @@ const SUPPORTED_LANGUAGES = ['en', 'es', 'fr'];
 const LANGUAGE_NAMES = { en: 'English', es: 'Spanish', fr: 'French' };
 
 function skillView(skill) {
-  return { key: skill.key, name: skill.name, command: skill.command, kind: skill.kind, description: skill.description };
+  return skill;
+}
+
+// The skills this session's agent can use (frozen at creation). Sessions from
+// the seed data predate the toolbox and get every core skill.
+function toolboxOfSession(session) {
+  return session.agent.toolbox || toolboxOf({ ...session.agent, skills: null, userId: session.userId });
 }
 
 // What the agent works with in this session: its frozen snapshot, the skills
@@ -37,8 +43,8 @@ function buildContext(session) {
     agentSnapshotAt: session.agent.snapshotAt,
     language: lang,
     documentTitle: doc ? doc.title : null,
-    fixedSkills: SKILLS.filter((sk) => fixed.includes(sk.key)).map(skillView),
-    onDemandSkills: SKILLS.filter((sk) => !fixed.includes(sk.key)).map(skillView)
+    fixedSkills: toolboxOfSession(session).filter((sk) => fixed.includes(sk.key)).map(skillView),
+    onDemandSkills: toolboxOfSession(session).filter((sk) => !fixed.includes(sk.key)).map(skillView)
   };
 }
 
@@ -53,7 +59,7 @@ function toSessionResponse(session) {
     currentPage: session.currentPage,
     agentId: session.agent.id,
     agentName: session.agent.name,
-    skills: [...SKILL_KEYS],
+    skills: toolboxOfSession(session).map((sk) => sk.key),
     language: session.language || 'en',
     // The provider is a backend/deployment concern, not a per-session user choice.
     aiProvider: 'claude',
@@ -466,7 +472,7 @@ router.post('/:id/messages', authMiddleware, (req, res) => {
   if (!session) return res.status(404).json({ error: 'Session not found' });
 
   const { message, inputType, skill: skillKey } = req.body;
-  const skill = skillKey ? skillByKey(skillKey) : null;
+  const skill = skillKey ? toolboxOfSession(session).find((sk) => sk.key === skillKey) || null : null;
   if (skillKey && !skill) {
     return res.status(400).json({ error: `Unknown skill "${skillKey}".` });
   }

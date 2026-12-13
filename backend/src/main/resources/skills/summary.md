@@ -3,6 +3,8 @@ name: Summary
 command: /resumen
 kind: text
 description: Summarizes the active page range, combining the text with the conversation so far.
+quick-action-label: {en: "Summarize", es: "Resume", fr: "Résume"}
+quick-action-text: {en: "Summarize these pages for me.", es: "Resúmeme estas páginas.", fr: "Résume-moi ces pages."}
 ---
 Condense the supplied pages into dense notes: far fewer words, the same knowledge. Every key element on these pages must appear: each important idea, event, cause and consequence, argument, rule, definition, date, place, and term, and each person, work, or monument the pages name, even when it is only given as an example, in a few words such as "perspective: L'École d'Athènes (Raphaël, 1511)". Never drop one to save space; save space through wording instead.
 

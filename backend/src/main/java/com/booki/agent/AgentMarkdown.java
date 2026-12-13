@@ -11,13 +11,19 @@ import java.util.Optional;
  *
  * <pre>
  * ---
- * name: My teacher
- * fixed-skills: [explain, quiz]
+ * name: My agent
+ * description: One line about what this agent is for.
+ * fixed-skills: [explain]
+ * skills: [explain, summary, quiz, my_skill]
  * ---
  * </pre>
  *
- * Lenient on purpose — users write this by hand: a missing frontmatter just
- * means no name and no fixed skills, and unknown skill names are dropped.
+ * {@code skills} is the agent's toolbox (ADR-036): core skills and the owner's
+ * own; without it the agent gets every core skill. {@code fixed-skills} ride
+ * in the prompt every turn and are part of the toolbox either way.
+ *
+ * <p>Lenient on purpose — users write this by hand: a missing frontmatter just
+ * means no name and no fixed skills, and malformed skill names are dropped.
  */
 public final class AgentMarkdown {
 
@@ -27,7 +33,8 @@ public final class AgentMarkdown {
     private AgentMarkdown() {
     }
 
-    public record Meta(Optional<String> name, List<SkillKey> fixedSkills) {
+    public record Meta(Optional<String> name, Optional<String> description, List<SkillKey> fixedSkills,
+                       Optional<List<SkillKey>> skills) {
 
         /** Sorted, comma-separated wire names — the {@code agents.fixed_skills} column. */
         public String fixedSkillsColumn() {
@@ -37,24 +44,26 @@ public final class AgentMarkdown {
 
     public static Meta parse(String content) {
         Frontmatter fm = Frontmatter.read(content);
-        String skills = fm.get("fixed-skills");
-        return new Meta(Optional.ofNullable(fm.get("name")), skills == null ? List.of() : parseSkills(skills));
+        String fixed = fm.get("fixed-skills");
+        String skills = fm.get("skills");
+        return new Meta(Optional.ofNullable(fm.get("name")), Optional.ofNullable(fm.get("description")),
+                fixed == null ? List.of() : parseSkills(fixed).stream().sorted().toList(),
+                skills == null ? Optional.empty() : Optional.of(parseSkills(skills)));
     }
 
-    /** {@code "[quiz, explain, nope]"} → [EXPLAIN, QUIZ]: deduplicated, enum (= stable) order. */
+    /** {@code "[quiz, explain, Nope!]"} → [quiz, explain]: deduplicated, in the order written. */
     static List<SkillKey> parseSkills(String value) {
         String inner = value.replaceAll("^\\[|]$", "");
         return Arrays.stream(inner.split(","))
                 .map(SkillKey::fromWire)
                 .flatMap(Optional::stream)
                 .distinct()
-                .sorted()
                 .toList();
     }
 
     /** The column form back to keys — tolerant of blanks. */
     public static List<SkillKey> skillsFromColumn(String column) {
-        return parseSkills(column == null ? "" : column);
+        return parseSkills(column == null ? "" : column).stream().sorted().toList();
     }
 
     /** Throws {@link IllegalArgumentException} (→ 400) when the text can't be saved. */

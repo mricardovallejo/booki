@@ -1,6 +1,6 @@
 ---
 name: BooKI
-fixed-skills: [explain]
+fixed-skills: [explain, discussion]
 ---
 
 ## Personality

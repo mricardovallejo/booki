@@ -79,7 +79,7 @@ export default function ProfilePage() {
           <Link to={ROUTES.agents} className="font-semibold text-booki-accent">
             agent
           </Link>{' '}
-          you write yourself, so you can keep a different teacher per subject you study.
+          you write yourself, so you can keep a different one per subject you study.
         </p>
       </Card>
     </div>

@@ -51,7 +51,7 @@ class AgentIT extends IntegrationTestBase {
         assertThat(booki.name()).isEqualTo("BooKI");
         assertThat(booki.system()).isTrue();
         assertThat(booki.isDefault()).isTrue();
-        assertThat(booki.fixedSkills()).containsExactly("explain");
+        assertThat(booki.fixedSkills()).containsExactly("discussion", "explain");
 
         AgentResponse detail = rest.exchange("/api/agents/0", HttpMethod.GET,
                 new HttpEntity<>(auth(user.token())), AgentResponse.class).getBody();
@@ -67,7 +67,7 @@ class AgentIT extends IntegrationTestBase {
         assertThat(template.maxChars()).isEqualTo(4000);
 
         AgentResponse fromTemplate = create(user, null, null);
-        assertThat(fromTemplate.name()).isEqualTo("My teacher");
+        assertThat(fromTemplate.name()).isEqualTo("My agent");
         assertThat(fromTemplate.content()).isEqualTo(template.content());
 
         AgentResponse coach = create(user, null, """
@@ -150,8 +150,8 @@ class AgentIT extends IntegrationTestBase {
         List<SkillResponse> skills = rest.exchange("/api/skills", HttpMethod.GET, new HttpEntity<>(auth(user.token())),
                 new ParameterizedTypeReference<List<SkillResponse>>() {
                 }).getBody();
-        assertThat(skills).extracting(SkillResponse::key).containsExactly("explain", "summary", "mnemonic", "quiz");
+        assertThat(skills).extracting(SkillResponse::key).containsExactly("explain", "summary", "mnemonic", "quiz", "discussion");
         assertThat(skills).extracting(SkillResponse::command)
-                .containsExactly("/explicar", "/resumen", "/mnemotecnia", "/quiz");
+                .containsExactly("/explicar", "/resumen", "/mnemotecnia", "/quiz", "/discutir");
     }
 }

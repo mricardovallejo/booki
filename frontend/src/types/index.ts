@@ -1,6 +1,10 @@
 export type SessionLanguage = 'en' | 'es' | 'fr';
-/** A pedagogical skill the agent can use; also what a quick action / slash command asks for. */
-export type SkillKey = 'quiz' | 'summary' | 'explain' | 'mnemonic';
+/**
+ * A skill's key (ADR-036): a core skill (explain, summary, mnemonic, quiz,
+ * discussion…) or one of the user's own — skills are data, not a fixed list.
+ * Also what a quick action / slash command asks for.
+ */
+export type SkillKey = string;
 export type AiProvider = 'claude' | 'openai' | 'kimi' | 'ollama';
 
 /** Whether a page number is the raw physical PDF index or the book's own printed/editorial numbering. */
@@ -17,9 +21,14 @@ export interface User {
   effectiveReportEmail: string | null;
 }
 
+/** Text keyed by session language (en, es, fr); empty when there is none. */
+export type LocalizedText = Partial<Record<SessionLanguage, string>>;
+
 /**
  * A skill: `text` skills are instructions the agent reads; `tool` skills are
- * secure backend code (quiz generation, grading) the agent calls. Read-only.
+ * secure backend code (quiz generation, grading) the agent calls. Core skills
+ * ship with BooKI and are read-only; the user's own (`core: false`, `id` set)
+ * are always `text`.
  */
 export interface Skill {
   key: SkillKey;
@@ -28,6 +37,28 @@ export interface Skill {
   command: string;
   kind: 'text' | 'tool';
   description: string;
+  core: boolean;
+  id: number | null;
+  /** Quick-action button label; no entry = no button. */
+  quickActionLabel: LocalizedText;
+  /** The message the quick-action button sends. */
+  quickActionText: LocalizedText;
+}
+
+/** One of the user's own skills, with its Markdown. */
+export interface UserSkill {
+  id: number;
+  key: SkillKey;
+  name: string;
+  command: string;
+  description: string;
+  updatedAt: string;
+  content: string;
+}
+
+export interface SkillTemplate {
+  content: string;
+  maxChars: number;
 }
 
 export interface AgentSummary {

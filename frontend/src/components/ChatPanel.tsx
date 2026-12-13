@@ -39,51 +39,19 @@ const MARKDOWN_CLASSES =
 // Quick actions and slash commands are two ways to ask for a skill: each one
 // posts a natural-language message (localized to the session language) plus a
 // `skill` on the SAME POST /messages endpoint, so the transcript reads
-// naturally and the agent runs that skill directly.
-interface QuickAction {
-  hint: SkillKey;
-  label: Record<SessionLanguage, string>;
-  text: Record<SessionLanguage, string>;
+// naturally and the agent runs that skill directly. Both come from the skills
+// API (ADR-036): a skill's frontmatter carries its button label and message,
+// so a new skill needs no frontend change.
+
+/** The quick-action button text for this language, falling back to English. */
+function quickLabel(skill: Skill, lang: SessionLanguage): string | null {
+  return skill.quickActionLabel[lang] ?? skill.quickActionLabel.en ?? null;
 }
 
-const QUICK_ACTIONS: QuickAction[] = [
-  {
-    hint: 'quiz',
-    label: { en: 'Ask me', es: 'Pregúntame', fr: 'Interroge-moi' },
-    text: {
-      en: 'Ask me a question about what I just read.',
-      es: 'Hazme una pregunta sobre lo que acabo de leer.',
-      fr: 'Pose-moi une question sur ce que je viens de lire.'
-    }
-  },
-  {
-    hint: 'explain',
-    label: { en: 'Explain', es: 'Explica', fr: 'Explique' },
-    text: {
-      en: "I didn't understand this part — can you explain it?",
-      es: 'No entendí esta parte, ¿me la puedes explicar?',
-      fr: "Je n'ai pas compris ce passage, peux-tu l'expliquer ?"
-    }
-  },
-  {
-    hint: 'summary',
-    label: { en: 'Summarize', es: 'Resume', fr: 'Résume' },
-    text: {
-      en: 'Summarize these pages for me.',
-      es: 'Resúmeme estas páginas.',
-      fr: 'Résume-moi ces pages.'
-    }
-  },
-  {
-    hint: 'mnemonic',
-    label: { en: 'Memorize', es: 'Memoriza', fr: 'Mémorise' },
-    text: {
-      en: 'Help me remember the key ideas from these pages.',
-      es: 'Ayúdame a recordar las ideas clave de estas páginas.',
-      fr: 'Aide-moi à retenir les idées clés de ces pages.'
-    }
-  }
-];
+/** The message a quick action (or a bare slash command) posts. */
+function quickText(skill: Skill, lang: SessionLanguage): string {
+  return skill.quickActionText[lang] ?? skill.quickActionText.en ?? skill.name;
+}
 
 /**
  * `/resumen las causas` → { skill, rest: 'las causas' }. Matches the skill's own
@@ -201,11 +169,15 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   const rangeTooSmall = range != null && !pinned && range.end - range.start + 1 < 2;
   const canSend = rangeReady && !rangeTooSmall;
   const lang: SessionLanguage = session?.language ?? 'en';
-  const sessionSkills: SkillKey[] = session?.skills ?? ['quiz', 'summary', 'explain', 'mnemonic'];
-  const quickActions = QUICK_ACTIONS.filter((a) => sessionSkills.includes(a.hint));
+  const sessionSkills: SkillKey[] = session?.skills ?? [];
   const summaryEnabled = sessionSkills.includes('summary');
   const { skills: allSkills } = useSkills();
-  const commandSkills = allSkills.filter((sk) => sessionSkills.includes(sk.key));
+  // In the order the agent lists them; a skill the API no longer returns (a
+  // deleted user skill a running session still has) is simply not offered.
+  const commandSkills = sessionSkills
+    .map((key) => allSkills.find((sk) => sk.key === key))
+    .filter((sk): sk is Skill => !!sk);
+  const quickActions = commandSkills.filter((sk) => quickLabel(sk, lang) !== null);
   const [text, setText] = useState('');
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -298,9 +270,9 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
   // Every activity — quick action, chat, voice — runs on the one shared
   // activity range now (see ActivityRangeContext); there is no separate
   // "reading position" window for plain chat anymore.
-  const runQuickAction = (action: QuickAction) => {
+  const runQuickAction = (skill: Skill) => {
     if (!range) return;
-    send(action.text[lang], range, 'TEXT', action.hint);
+    send(quickText(skill, lang), range, 'TEXT', skill.key);
   };
 
   // Scrolls when a summary starts, not on every chunk: following each chunk would
@@ -330,8 +302,7 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
     }
     setText('');
     if (command) {
-      const fallback = QUICK_ACTIONS.find((a) => a.hint === command.skill.key)?.text[lang] ?? command.skill.name;
-      await send(command.rest || fallback, range, 'TEXT', command.skill.key);
+      await send(command.rest || quickText(command.skill, lang), range, 'TEXT', command.skill.key);
       return;
     }
     await send(value, range, 'TEXT');
@@ -451,14 +422,14 @@ export default function ChatPanel({ sessionId, onActivity }: Props) {
         )}
         {quickActions.length > 0 && (
           <div className="mb-2 flex gap-1.5 overflow-x-auto pb-1">
-            {quickActions.map((action) => (
+            {quickActions.map((skill) => (
               <button
-                key={action.hint}
-                onClick={() => runQuickAction(action)}
+                key={skill.key}
+                onClick={() => runQuickAction(skill)}
                 disabled={busy || !canSend}
                 className="font-menu shrink-0 rounded-full bg-white/5 px-3 py-1 text-[10px] tracking-wide text-white/70 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
               >
-                {action.label[lang]}
+                {quickLabel(skill, lang)}
               </button>
             ))}
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAgents } from '../hooks/useAgents';
 import { useSkills } from '../hooks/useSkills';
@@ -7,6 +7,7 @@ import { ROUTES } from '../config/routes';
 import { getErrorMessage } from '../lib/errors';
 import Button from '../components/ui/Button';
 import ConfirmDialog from '../components/ConfirmDialog';
+import SkillsTab from '../components/SkillsTab';
 import { Field, Input, Select, TextArea } from '../components/ui/FormField';
 import type { Agent, SkillKey } from '../types';
 
@@ -46,7 +47,11 @@ export default function AgentsPage() {
   const navigate = useNavigate();
   const tab: Tab = searchParams.get('tab') === 'skills' ? 'skills' : 'agents';
   const { agents, loading, error: listError, create, duplicate, update, remove, makeDefault } = useAgents();
-  const { skills, error: skillsError } = useSkills();
+  const { skills, error: skillsError, reload: reloadSkills } = useSkills();
+  const skillParam = searchParams.get('skill');
+  const selectedSkillId = skillParam !== null && skillParam !== '' ? Number(skillParam) : null;
+  const [skillsDirty, setSkillsDirty] = useState(false);
+  const onSkillsDirty = useCallback((dirty: boolean) => setSkillsDirty(dirty), []);
 
   // BooKI's id is 0, so compare against null — never test the id for truthiness.
   const selectedId = id !== undefined ? Number(id) : null;
@@ -90,7 +95,8 @@ export default function AgentsPage() {
     };
   }, [selectedId]);
 
-  const isDirty = !!agent && !agent.system && (draft !== (agent.content ?? '') || name.trim() !== agent.name);
+  const agentDirty = !!agent && !agent.system && (draft !== (agent.content ?? '') || name.trim() !== agent.name);
+  const isDirty = tab === 'skills' ? skillsDirty : agentDirty;
 
   const confirmLeave = () => !isDirty || window.confirm('You have unsaved changes. Discard them?');
 
@@ -142,21 +148,26 @@ export default function AgentsPage() {
 
   const setTab = (next: Tab) => {
     if (next === tab || !confirmLeave()) return;
+    setSkillsDirty(false);
     setSearchParams(next === 'skills' ? { tab: 'skills' } : {});
   };
+
+  const selectSkill = (skillId: number | null) =>
+    setSearchParams(skillId === null ? { tab: 'skills' } : { tab: 'skills', skill: String(skillId) });
 
   return (
     <div className="mx-auto min-h-screen max-w-5xl px-6 py-10">
       <h1 className="text-2xl font-bold text-white">Agents</h1>
       <div className="mt-1 flex items-baseline gap-1.5 text-sm text-booki-muted">
-        <span>Who teaches your sessions, and the skills they can use.</span>
+        <span>Who reads with you in each session, and the skills they can use.</span>
         <Explainer label="What an agent is">
-          An <span className="text-white/70">agent</span> is a teacher described in one Markdown text: its
-          personality, how it explains, who is reading, and how demanding it is. It decides which{' '}
-          <span className="text-white/70">skill</span> to use (explain, summary, memory aid, quiz). Skills
-          listed under <code>fixed-skills</code> are always loaded; the rest are loaded only when needed.
-          BooKI is the built-in agent: it's always available and can't be edited or copied. A session keeps
-          the agent as it was when the session started.
+          An <span className="text-white/70">agent</span> is a reading companion described in one Markdown
+          text: its personality, how it explains, who is reading, and how demanding it is. It decides which{' '}
+          <span className="text-white/70">skill</span> to use among the ones listed in its{' '}
+          <code>skills</code> line (explain, summary, memory aid, quiz, discussion, or your own). Skills under{' '}
+          <code>fixed-skills</code> are always loaded; the rest only when needed. BooKI is the built-in
+          companion: it's always available and can't be edited or copied. A session keeps the agent and its
+          skills as they were when the session started.
         </Explainer>
       </div>
 
@@ -172,7 +183,7 @@ export default function AgentsPage() {
             }`}
           >
             {t}
-            {t === 'agents' && isDirty && (
+            {(t === 'agents' ? agentDirty : skillsDirty) && (
               <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-white/80 align-middle" title="Unsaved changes" />
             )}
           </button>
@@ -180,23 +191,13 @@ export default function AgentsPage() {
       </div>
 
       {tab === 'skills' ? (
-        <ul className="mt-6 space-y-3">
-          {skills.map((sk) => (
-            <li key={sk.key} className="rounded-xl bg-booki-card p-4">
-              <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-white">
-                {sk.name}
-                <code className="text-xs font-semibold text-booki-accent">{sk.command}</code>
-                <span className="rounded bg-white/10 px-1.5 py-px text-[9px] font-bold uppercase text-white/50">
-                  {sk.kind === 'tool' ? 'backend code' : 'instructions'}
-                </span>
-              </p>
-              <p className="mt-1 text-xs text-white/60">{sk.description}</p>
-            </li>
-          ))}
-          <p className="text-xs text-white/40">
-            Skills are read-only for now. Type their command in the chat, or use the quick-action buttons.
-          </p>
-        </ul>
+        <SkillsTab
+          skills={skills}
+          reload={reloadSkills}
+          selectedId={selectedSkillId}
+          onSelect={selectSkill}
+          onDirtyChange={onSkillsDirty}
+        />
       ) : (
         <>
           <div className="mt-6 flex flex-wrap items-end gap-3">
@@ -246,10 +247,10 @@ export default function AgentsPage() {
             <p className="mt-8 text-sm text-booki-muted">Loading…</p>
           ) : agent.system ? (
             <div className="mt-6 rounded-xl bg-booki-card p-5">
-              <p className="text-sm font-bold text-white">{agent.name} — the built-in teacher</p>
+              <p className="text-sm font-bold text-white">{agent.name} — the built-in companion</p>
               <p className="mt-2 text-sm text-white/60">
                 BooKI is always available and is the default unless you pick another agent. Its instructions are
-                private: they can't be viewed, edited, or copied. To make your own teacher, use{' '}
+                private: they can't be viewed, edited, or copied. To make your own agent, use{' '}
                 <span className="font-semibold text-white">New</span> — it starts from a guided template.
               </p>
               <p className="mt-3 text-xs text-white/50">
@@ -278,17 +279,18 @@ export default function AgentsPage() {
                   className="mt-2 font-mono text-[13px] leading-relaxed"
                 />
                 <p className="mt-2 text-xs text-white/50">
-                  Always-loaded skills: <SkillChips keys={agent.fixedSkills} /> — change them in the{' '}
-                  <code>fixed-skills</code> line at the top (options: {skills.map((s) => s.key).join(', ')}).
+                  Always-loaded skills: <SkillChips keys={agent.fixedSkills} /> — the agent can use the skills in
+                  its <code>skills</code> line, and always loads those in <code>fixed-skills</code> (options:{' '}
+                  {skills.map((s) => s.key).join(', ')}).
                 </p>
               </div>
 
               <Button
                 className="mt-6"
                 onClick={onSave}
-                disabled={!isDirty || busy || !name.trim() || !draft.trim() || draft.length > maxChars}
+                disabled={!agentDirty || busy || !name.trim() || !draft.trim() || draft.length > maxChars}
               >
-                {busy ? 'Saving…' : isDirty ? 'Save changes' : 'Saved'}
+                {busy ? 'Saving…' : agentDirty ? 'Save changes' : 'Saved'}
               </Button>
               <p className="mt-2 text-xs text-white/40">Changes apply to sessions you start after saving.</p>
             </>

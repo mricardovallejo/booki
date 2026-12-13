@@ -52,7 +52,10 @@ export const ENDPOINTS = {
     duplicate: (id: number) => `/agents/${id}/duplicate`
   },
   skills: {
-    list: '/skills'
+    list: '/skills',
+    create: '/skills',
+    template: '/skills/template',
+    byId: (id: number) => `/skills/${id}`
   },
   sessions: {
     create: '/sessions',

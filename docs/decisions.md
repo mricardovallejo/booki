@@ -904,6 +904,17 @@ will use SSE, which every browser supports.
       Unverified items are read-only: readers can view and copy text by hand,
       no "duplicate" — the manual step makes people read what they copy.
     - **Personal agents and skills run only for their owner.**
+    - **Verified vs featured.** Verified items are found by search (e.g. the
+      Law professor, Colombia, in Spanish — useful to few). The admin can
+      mark a verified item **featured** (`library_items.featured`): it then
+      appears in every user's agent list next to BooKI without searching
+      (e.g. a Language teacher, a discussion companion). Featured agents are
+      best written in English; they still reply in the session language.
+    - **`library_items.language`** (es, en, fr…) tags the content's language
+      for search and filters.
+    - **No seed mechanism**: official agents go through the same publish and
+      verify flow as anyone's. The Neon preview branch is a copy of
+      production data, so approved items travel with it.
     - **"Verified by BooKI"** badge per version; a new version starts
       unverified. Users see the badge, not who verified (`verified_by` is
       kept for the admin).
@@ -922,7 +933,8 @@ will use SSE, which every browser supports.
     only, no personal agents or skills (for children).
 - **Phases**: (1) skills as data + personal skill editor + data-driven
   frontend; (2) `/agent` and BooKI's suggestion; (3) LibraryIA, roles,
-  review table, `verified_only`; (4) Teacher, Language teacher and Law
-  professor (Colombia) published and verified as the first library agents.
+  review table, `verified_only`; (4) first library agents published and verified
+  through the normal flow (Language teacher and a discussion companion
+  featured; Law professor, Colombia, verified only).
 - **Consequence**: adding an agent or a skill never needs a deploy. The cost
   is moderation work, kept small by verifying per version with a diff.

@@ -33,6 +33,13 @@ const SKILLS = [
     command: '/quiz',
     kind: 'tool',
     description: 'Generates comprehension questions on the active range. Grading runs in backend code.'
+  },
+  {
+    key: 'discussion',
+    name: 'Discussion',
+    command: '/discutir',
+    kind: 'text',
+    description: 'Opens a real discussion about the pages — interpretations, opinions and connections, argued from the text.'
   }
 ];
 

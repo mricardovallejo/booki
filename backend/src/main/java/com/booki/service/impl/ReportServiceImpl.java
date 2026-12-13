@@ -378,7 +378,7 @@ public class ReportServiceImpl implements ReportService {
         Message message = messageRepository.findById(messageId)
                 .filter(m -> m.getSession().getId().equals(session.getId()))
                 .orElseThrow(() -> new NoSuchElementException("Message not found"));
-        if (message.getSpeaker() != Message.Speaker.BOOKI || message.getSkill() != SkillKey.SUMMARY) {
+        if (message.getSpeaker() != Message.Speaker.BOOKI || !SkillKey.SUMMARY.equals(message.getSkill())) {
             throw new IllegalArgumentException("Only a summary can be saved as a PDF.");
         }
         String email = request.getEmail() != null && !request.getEmail().isBlank()

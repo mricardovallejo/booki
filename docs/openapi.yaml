@@ -14,7 +14,7 @@ info:
 
     Every write body is `@Valid`-checked: free-text fields have length caps
     (agent content ≤ 4000, names ≤ 120, prompts ≤
-    2000), `skill` ∈ `explain|summary|mnemonic|quiz`, `deliverAs` ∈ `chat|pdf`, `lengthPages`
+    2000), `skill` = a key from the session agent's skills, `deliverAs` ∈ `chat|pdf`, `lengthPages`
     ∈ 1–10, email fields must be well-formed. A violation is
     `400 {"error": "field: message"}`. An uncaught server error is a
     `500 {"error": "Something went wrong on our side. Please try again."}` —
@@ -694,7 +694,7 @@ paths:
   /skills:
     get:
       tags: [Skills]
-      summary: List skills
+      summary: List skills — the core ones, then the caller's own (ADR-036)
       operationId: listSkills
       responses:
         "200":
@@ -704,6 +704,94 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Skill" }
+    post:
+      tags: [Skills]
+      summary: Create a user skill (from the template when no content; key derived from the name when missing)
+      operationId: createUserSkill
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserSkillRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserSkill" }
+        "400":
+          description: Invalid content, or the key is malformed, a core skill's, or already used
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /skills/template:
+    get:
+      tags: [Skills]
+      summary: The starting Markdown for a new user skill, plus the size limit
+      operationId: getSkillTemplate
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content: { type: string }
+                  maxChars: { type: integer, example: 4000 }
+                required: [content, maxChars]
+
+  /skills/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    get:
+      tags: [Skills]
+      summary: One of the caller's skills, with its Markdown
+      operationId: getUserSkill
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserSkill" }
+        "403":
+          description: Not the caller's skill
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    patch:
+      tags: [Skills]
+      summary: Update a user skill's Markdown (the key never changes)
+      operationId: updateUserSkill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserSkillRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserSkill" }
+        "403":
+          description: Not the caller's skill
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [Skills]
+      summary: Delete a user skill — agents stop seeing it; running sessions keep their copy
+      operationId: deleteUserSkill
+      responses:
+        "204":
+          description: Deleted
+        "403":
+          description: Not the caller's skill
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /sessions:
     post:
@@ -1373,8 +1461,18 @@ components:
 
     SkillKey:
       type: string
-      enum: [explain, summary, mnemonic, quiz]
-      description: A skill to run directly for this turn.
+      pattern: "^[a-z][a-z0-9_]{0,39}$"
+      example: summary
+      description: >-
+        A skill key (ADR-036): a core skill (explain, summary, mnemonic, quiz,
+        discussion…) or one of the caller's own. Must be in the session agent's
+        skills when sent with a message.
+
+    LocalizedText:
+      type: object
+      additionalProperties: { type: string }
+      description: Keyed by session language (en, es, fr). Empty when the skill has no quick action.
+      example: { en: "Let's discuss", es: "Discutamos", fr: "Discutons" }
 
     Skill:
       type: object
@@ -1385,9 +1483,31 @@ components:
         kind:
           type: string
           enum: [text, tool]
-          description: "`text` = instructions the agent reads; `tool` = backend code the agent calls."
+          description: "`text` = instructions the agent reads; `tool` = backend code the agent calls. User skills are always `text`."
         description: { type: string }
-      required: [key, name, command, kind, description]
+        core: { type: boolean, description: "Ships with BooKI (read-only). False for the caller's own skills." }
+        id: { type: integer, nullable: true, description: "Set for the caller's own skills only." }
+        quickActionLabel: { $ref: "#/components/schemas/LocalizedText" }
+        quickActionText: { $ref: "#/components/schemas/LocalizedText" }
+      required: [key, name, command, kind, description, core, quickActionLabel, quickActionText]
+
+    UserSkill:
+      type: object
+      properties:
+        id: { type: integer }
+        key: { $ref: "#/components/schemas/SkillKey" }
+        name: { type: string }
+        command: { type: string }
+        description: { type: string }
+        updatedAt: { type: string, format: date-time }
+        content: { type: string, description: "The Markdown, frontmatter included" }
+      required: [id, key, name, command, description, updatedAt, content]
+
+    UserSkillRequest:
+      type: object
+      properties:
+        key: { type: string, maxLength: 40, description: "Create only; ignored on update." }
+        content: { type: string, maxLength: 4000 }
 
     AgentSummary:
       type: object

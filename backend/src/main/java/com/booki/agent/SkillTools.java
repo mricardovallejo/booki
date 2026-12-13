@@ -49,13 +49,15 @@ public class SkillTools {
             Loads the instructions of one of your skills. Call it before using a skill that is \
             listed under "Other skills", then follow the instructions it returns.""")
     public String loadSkill(@ToolParam(description = "The skill key, for example: summary") String skill) {
+        List<Skill> available = agent != null ? catalog.toolbox(agent) : catalog.all();
         return SkillKey.fromWire(skill)
-                .map(key -> {
-                    loaded.add(key);
-                    return catalog.get(key).instructions();
+                .flatMap(key -> available.stream().filter(s -> s.key().equals(key)).findFirst())
+                .map(found -> {
+                    loaded.add(found.key());
+                    return found.instructions();
                 })
                 .orElse("Unknown skill \"" + skill + "\". Valid keys: "
-                        + String.join(", ", catalog.all().stream().map(s -> s.key().wire()).toList()) + ".");
+                        + String.join(", ", available.stream().map(s -> s.key().wire()).toList()) + ".");
     }
 
     @Tool(name = "gradeQuizAnswer", description = """

@@ -86,7 +86,7 @@ public class ConversationEngine {
     public ConversationResult converse(ConversationRequest request) {
         Session session = sessionRepository.findByIdAndUserId(request.sessionId(), request.userId())
                 .orElseThrow(() -> new NoSuchElementException("Session not found"));
-        SkillKey requestedSkill = parseSkill(request.skill());
+        SkillKey requestedSkill = parseSkill(request.skill(), agentService.effectiveSnapshot(session));
 
         // History from BEFORE this turn, so the new message is sent once (as the
         // user message), not also echoed inside the history.
@@ -108,11 +108,14 @@ public class ConversationEngine {
         return new ConversationResult(userMessage, botMessage);
     }
 
-    private static SkillKey parseSkill(String skill) {
+    /** The requested skill must be one the session's agent can use (ADR-036). */
+    private SkillKey parseSkill(String skill, AgentSnapshot agent) {
         if (skill == null || skill.isBlank()) {
             return null;
         }
-        return SkillKey.fromWire(skill).orElseThrow(() -> new IllegalArgumentException("Unknown skill: " + skill));
+        return SkillKey.fromWire(skill)
+                .filter(key -> skillCatalog.toolbox(agent).stream().anyMatch(s -> s.key().equals(key)))
+                .orElseThrow(() -> new IllegalArgumentException("Unknown skill: " + skill));
     }
 
     /**

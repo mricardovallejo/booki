@@ -13,7 +13,7 @@ class AgentMarkdownTest {
         AgentMarkdown.Meta meta = AgentMarkdown.parse("""
                 ---
                 name: Exam coach
-                fixed-skills: [ Quiz , explain, unknown ]
+                fixed-skills: [ Quiz , explain, Bad Key! ]
                 ---
                 body""");
         assertThat(meta.name()).contains("Exam coach");
@@ -38,8 +38,8 @@ class AgentMarkdownTest {
     @Test
     void shippedBookiAndTemplateParse() {
         SystemAgents agents = new SystemAgents();
-        assertThat(agents.bookiFixedSkills()).containsExactly(SkillKey.EXPLAIN);
-        assertThat(AgentMarkdown.parse(agents.template()).name()).contains("My teacher");
+        assertThat(agents.bookiFixedSkills()).containsExactly(SkillKey.DISCUSSION, SkillKey.EXPLAIN);
+        assertThat(AgentMarkdown.parse(agents.template()).name()).contains("My agent");
         assertThat(agents.bookiContent().length()).isLessThanOrEqualTo(AgentMarkdown.MAX_CHARS);
     }
 }

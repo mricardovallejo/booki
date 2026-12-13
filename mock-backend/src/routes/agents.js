@@ -44,10 +44,11 @@ function newAgent(userId, name, content) {
   return {
     id: nextId(),
     userId,
-    name: (name && name.trim()) || meta.name || 'My teacher',
+    name: (name && name.trim()) || meta.name || 'My agent',
     system: false,
     content,
     fixedSkills: meta.fixedSkills,
+    skills: meta.skills,
     updatedAt: new Date().toISOString()
   };
 }
@@ -109,7 +110,9 @@ router.patch('/:id', authMiddleware, (req, res) => {
     const error = validateContent(content);
     if (error) return res.status(400).json({ error });
     agent.content = content;
-    agent.fixedSkills = parseFrontmatter(content).fixedSkills;
+    const meta = parseFrontmatter(content);
+    agent.fixedSkills = meta.fixedSkills;
+    agent.skills = meta.skills;
   }
   if (typeof name === 'string' && name.trim()) agent.name = name.trim();
   agent.updatedAt = new Date().toISOString();

@@ -58,6 +58,8 @@
   .shot img { display: block; width: 100%; }
   .shot.tall { max-height: 150mm; }
   .shot.tall img { object-fit: cover; object-position: top; }
+  /* Portrait screenshots (a phone, a close-up of the chat): narrow and whole, never cropped. */
+  .shot.phone { width: 78mm; align-self: center; }
 
   ul { list-style: none; margin: 3mm 0; }
   li { font-size: 11pt; line-height: 1.55; color: #d4d4d8; padding-left: 8mm; position: relative; margin-bottom: 2.5mm; max-width: 165mm; }
@@ -108,11 +110,12 @@
 <section class="page">
   <div class="kicker">What is BooKI</div>
   <h1>A reading companion<br>that knows your page.</h1>
-  <p class="lead">Open a PDF — a textbook, a paper, a novel, your own notes — and read at your own pace. Whenever you want, ask BooKI a question by text or voice. It answers using the pages around where you are.</p>
+  <p class="lead">Open a PDF — a textbook, a paper, a novel, your own notes — and read at your own pace. Whenever you want, ask BooKI a question by text or voice, or just talk about what you read. It answers using the pages around where you are.</p>
   <ul>
     <li><strong>Ask anything about the page</strong> you're on, and get an answer grounded in what you're actually reading.</li>
     <li><strong>Quiz yourself</strong> on the pages you've already covered — answers are marked with a score and specific feedback.</li>
     <li><strong>Get summaries and plain-language explanations</strong> without ever leaving the reader.</li>
+    <li><strong>Discuss the book.</strong> BooKI is a companion first: it shares a view, hears yours, and teaches when it helps.</li>
     <li><strong>Nothing is gated.</strong> BooKI travels along with you; it doesn't turn the book into homework.</li>
   </ul>
   <div class="shot tall"><img src="images/reader-chat.png" alt="The reader: PDF on the left, conversation on the right"></div>
@@ -136,10 +139,10 @@
   <h1>Start a session.</h1>
   <p class="lead">Click a book to open <strong>Create session</strong>. A session is one open-ended reading journey with its own memory of how far you've read.</p>
   <div class="two">
-    <div class="mini"><h3>Start page</h3><p>Where you want to begin. The whole PDF stays available.</p></div>
-    <div class="mini"><h3>Difficulty</h3><p>Easy, Medium or Advanced — change it any time.</p></div>
-    <div class="mini"><h3>Tutor profile</h3><p>How BooKI teaches — its persona and style.</p></div>
-    <div class="mini"><h3>Reader profile</h3><p>Who's reading — your level, goal and subject.</p></div>
+    <div class="mini"><h3>Agent</h3><p>Who reads with you — BooKI, or one of your own agents.</p></div>
+    <div class="mini"><h3>Language</h3><p>English, Spanish or French — the language BooKI answers in.</p></div>
+    <div class="mini"><h3>The whole PDF</h3><p>Start anywhere; every page stays available.</p></div>
+    <div class="mini"><h3>Your progress</h3><p>BooKI remembers the furthest page you reach.</p></div>
   </div>
   <div class="shot tall"><img src="images/create-session.png" alt="The Create session dialog"></div>
   <div class="foot"><span class="logo">Boo<span class="accent">KI</span></span><span>Start a session</span></div>
@@ -154,9 +157,9 @@
   <ul>
     <li>Ask about <strong>"this page"</strong> and BooKI answers from the pages around you.</li>
     <li>Name a <strong>page range</strong> and it uses that instead.</li>
-    <li>Use the quick actions — <strong>Ask me, Explain, Summarize, Memorize</strong> — for one-tap requests.</li>
+    <li>Use the quick actions — <strong>Explain, Summarize, Memorize, Ask me, Let's discuss</strong> — or type <strong>/</strong> to pick a skill.</li>
   </ul>
-  <div class="shot tall"><img src="images/chat-closeup.png" alt="A question and BooKI's contextual answer"></div>
+  <div class="shot phone"><img src="images/chat-closeup.png" alt="A question and BooKI's contextual answer"></div>
   <div class="foot"><span class="logo">Boo<span class="accent">KI</span></span><span>Read, and ask</span></div>
 </section>
 
@@ -165,7 +168,7 @@
   <div class="kicker">Text or voice</div>
   <h1>Talk to it, or type.</h1>
   <p class="lead">Tap the microphone and speak your question. BooKI transcribes it, answers in the same conversation, and can read the answer back aloud — or keep it text-only with the speaker toggle. Voice and text share one history: it's the same conversation either way.</p>
-  <div class="shot tall"><img src="images/mobile.png" alt="BooKI on a phone"></div>
+  <div class="shot phone" style="width:70mm"><img src="images/mobile.png" alt="BooKI on a phone"></div>
   <div class="foot"><span class="logo">Boo<span class="accent">KI</span></span><span>Text or voice</span></div>
 </section>
 
@@ -188,14 +191,33 @@
   <div class="foot"><span class="logo">Boo<span class="accent">KI</span></span><span>Summaries</span></div>
 </section>
 
-<!-- 9. Profiles + progress -->
+<!-- 9. Agents -->
 <section class="page">
   <div class="kicker">Make it yours</div>
-  <h1>Tune how it teaches.<br>Track how it's going.</h1>
-  <p class="lead">In <strong>Agents</strong>, an <strong class="accent">agent</strong> is the teacher a session runs on — its personality, how it explains, who's reading and how demanding it is, in one short text. <strong>BooKI</strong> is the built-in teacher; write your own from the template and keep a different one per subject you study. The agent picks a <strong class="accent">skill</strong> — explain, summarize, memory aid, quiz — or ask for one with a button or a command like <code>/resumen</code>.</p>
-  <p class="lead" style="margin-top:3mm;">Every session also has a <strong>Progress</strong> tab: pages read, questions asked, quiz scores, and a report you can email or download.</p>
-  <div class="shot tall"><img src="images/progress.png" alt="A session's Progress tab: pages read, messages, quiz scores"></div>
+  <h1>Pick who reads<br>with you.</h1>
+  <p class="lead">In <strong>Agents</strong>, an <strong class="accent">agent</strong> is the companion a session runs on — its personality, how it explains, who's reading, how demanding it is and which skills it uses, in one short text. <strong>BooKI</strong> is the built-in companion. Write your own from the template: a strict examiner for exam week, a language teacher, a specialist for one subject.</p>
+  <p class="lead" style="margin-top:3mm;">The agent picks a <strong class="accent">skill</strong> — explain, summarize, memory aid, quiz, discussion — or you ask for one with a button or a command like <code>/resumen</code>.</p>
+  <div class="shot tall"><img src="images/agents.png" alt="The Agents page: an agent written as one Markdown text"></div>
   <div class="foot"><span class="logo">Boo<span class="accent">KI</span></span><span>Make it yours</span></div>
+</section>
+
+<!-- 10. Skills -->
+<section class="page">
+  <div class="kicker">Make it yours</div>
+  <h1>Teach it<br>new skills.</h1>
+  <p class="lead">On the <strong>Skills</strong> tab, write a skill in plain words — "Vocabulary" for a language teacher, "Case analysis" for a law student. Give it a slash command and a button for the chat, then add its key to the <code>skills</code> line of any of your agents.</p>
+  <p class="lead" style="margin-top:3mm;">Your skills are yours alone, and a session keeps them exactly as they were when it started.</p>
+  <div class="shot tall"><img src="images/skills.png" alt="The Skills tab: your own skills and BooKI's built-in ones"></div>
+  <div class="foot"><span class="logo">Boo<span class="accent">KI</span></span><span>Skills</span></div>
+</section>
+
+<!-- 11. Progress -->
+<section class="page">
+  <div class="kicker">Progress</div>
+  <h1>Track how<br>it's going.</h1>
+  <p class="lead">Every session has a <strong>Progress</strong> tab: pages read, messages exchanged, quiz questions answered and your average score — plus a report you can email or download.</p>
+  <div class="shot tall"><img src="images/progress.png" alt="A session's Progress tab: pages read, messages, quiz scores"></div>
+  <div class="foot"><span class="logo">Boo<span class="accent">KI</span></span><span>Progress</span></div>
 </section>
 
 <!-- 10. Recap / back cover -->
@@ -204,9 +226,9 @@
   <h1 style="font-size:26pt; color:#fff; margin-bottom:8mm;">That's the whole thing.</h1>
   <ul style="margin-bottom: 10mm;">
     <li><strong>1 · Add a book</strong> — upload any PDF.</li>
-    <li><strong>2 · Start a session</strong> — pick the agent and the language.</li>
+    <li><strong>2 · Start a session</strong> — pick who reads with you and the language.</li>
     <li><strong>3 · Read and ask</strong> — move through the PDF, talk to BooKI by text or voice.</li>
-    <li><strong>4 · Check yourself</strong> — run a quiz or ask for a summary.</li>
+    <li><strong>4 · Check yourself</strong> — run a quiz, ask for a summary, or discuss what you read.</li>
   </ul>
   <p class="lead">One responsive app for Android, Windows and Linux — install it, or just use it in the browser.</p>
   <div class="rule"></div>

@@ -4,9 +4,9 @@ info:
   description: >
     API contract for BooKI's backend (Spring Boot, `backend/`). Text, quick
     actions and voice all run through one `ConversationEngine`; a session runs one
-    agent (a teacher written in Markdown) that picks skills — explain,
-    summary, mnemonic, quiz — on its own or when a quick action / slash
-    command asks for one. STT/TTS
+    agent (a reading companion written in Markdown) that picks skills from its
+    toolbox — core ones (explain, summary, mnemonic, quiz, discussion) and the
+    user's own — on its own or when a quick action / slash command asks for one. STT/TTS
     run server-side. Some descriptions still reference the older Node
     mock-backend under `mock-backend/`, which tracks the same request/response
     shapes.
@@ -43,8 +43,9 @@ tags:
     description: User-defined labels for organizing the library. A document can belong to any number of tags.
   - name: Agents
     description: >
-      A teacher described in one Markdown text (personality, how it explains,
-      who reads, difficulty). BooKI is the built-in system agent: listed for
+      A reading companion described in one Markdown text (personality, how it
+      explains, who reads, difficulty, and in `skills: [...]` the skills it can
+      use — core and the user's own, ADR-036). BooKI is the built-in system agent: listed for
       everyone, the default until the user picks another, and its content is
       private — it can't be read, edited, duplicated or deleted. Users write
       their own agents from a guided template. The frontmatter line
@@ -555,7 +556,7 @@ paths:
             schema:
               type: object
               properties:
-                name: { type: string, maxLength: 120, description: "Defaults to the frontmatter `name`, else \"My teacher\"." }
+                name: { type: string, maxLength: 120, description: "Defaults to the frontmatter `name`, else \"My agent\"." }
                 content: { type: string, maxLength: 4000 }
       responses:
         "201":
@@ -1659,7 +1660,7 @@ components:
         skills:
           type: array
           items: { $ref: "#/components/schemas/SkillKey" }
-          description: Skills available in this session. Drives the quick actions and slash commands.
+          description: The skills of this session's agent (its toolbox, in its order). Drives the quick actions and slash commands.
         language: { $ref: "#/components/schemas/SessionLanguage" }
         aiProvider:
           type: string

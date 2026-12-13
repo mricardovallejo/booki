@@ -1,11 +1,9 @@
 const express = require('express');
 const { authMiddleware } = require('../middleware');
-const { SKILLS, SKILL_KEYS } = require('../skills');
+const { SKILLS, SKILL_KEYS, userSkills, frontmatter, userSkillView } = require('../skills');
 
 const router = express.Router();
 
-// The user's own skills (ADR-036): in memory, always `text`, one Markdown text each.
-const userSkills = [];
 const MAX_CHARS = 4000;
 const SKILL_TEMPLATE = `---
 name: My skill
@@ -17,39 +15,7 @@ quick-action-text: {en: "Use my skill on these pages.", es: "Usa mi skill con es
 Write here, in plain words, what the agent should do when it uses this skill.
 `;
 
-function frontmatter(content) {
-  const match = /^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/.exec(content || '');
-  const fields = {};
-  if (!match) return { fields, body: (content || '').trim() };
-  for (const line of match[1].split('\n')) {
-    const i = line.indexOf(':');
-    if (i > 0) fields[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-  }
-  return { fields, body: match[2].trim() };
-}
-
-function localized(value) {
-  const out = {};
-  const re = /([a-z]{2})\s*:\s*"((?:[^"\\]|\\.)*)"/g;
-  let m;
-  while ((m = re.exec(value || ''))) out[m[1]] = m[2];
-  return out;
-}
-
-function toSkill(row) {
-  const { fields } = frontmatter(row.content);
-  return {
-    key: row.key,
-    name: fields.name || row.key,
-    command: fields.command || `/${row.key}`,
-    kind: 'text',
-    description: fields.description || '',
-    core: false,
-    id: row.id,
-    quickActionLabel: localized(fields['quick-action-label']),
-    quickActionText: localized(fields['quick-action-text'])
-  };
-}
+const toSkill = userSkillView;
 
 function toUserSkill(row) {
   const s = toSkill(row);

@@ -26,7 +26,7 @@ let agents = [bookiAgent()];
 
 // Demo user: one agent of their own, written from the template.
 (() => {
-  const content = AGENT_TEMPLATE.replace('name: My teacher', 'name: Exam coach')
+  const content = AGENT_TEMPLATE.replace('name: My agent', 'name: Exam coach')
     .replace('fixed-skills: [explain]', 'fixed-skills: [explain, quiz]')
     .replace('(e.g. patient, funny, strict)', 'Direct and encouraging.')
     .replace('(e.g. a 12-year-old reading in a second language)', 'Studying for a certification exam, fairly new to the topic.');
@@ -37,6 +37,7 @@ let agents = [bookiAgent()];
     system: false,
     content,
     fixedSkills: parseFrontmatter(content).fixedSkills,
+    skills: parseFrontmatter(content).skills,
     updatedAt: new Date().toISOString()
   });
 })();

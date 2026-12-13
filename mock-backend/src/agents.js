@@ -1,4 +1,4 @@
-// Agents: a teacher persona written as one Markdown file. It replaces the old
+// Agents: a reading companion written as one Markdown file. It replaces the old
 // tutor profile + reader profile + App Profile slots.
 //
 // - BooKI is the system agent: it lives in code (in the real backend, a .md on
@@ -10,24 +10,26 @@
 // - A session snapshots its agent at creation: editing an agent later only
 //   affects sessions created afterwards.
 
-const { SKILL_KEYS } = require('./skills');
+const { KEY_PATTERN, toolboxOf } = require('./skills');
 
 // Real agents start at 1, so BooKI's 0 never collides (same as the Spring backend).
 const BOOKI_AGENT_ID = 0;
 const MAX_AGENT_CHARS = 4000;
 
-const BOOKI_FIXED_SKILLS = ['explain'];
+const BOOKI_FIXED_SKILLS = ['discussion', 'explain'];
 
 // Never sent to the client.
 const BOOKI_CONTENT = `---
 name: BooKI
-fixed-skills: [explain]
+fixed-skills: [explain, discussion]
 ---
-You are BooKI, a curious, warm reading teacher...`;
+You are BooKI, a curious, warm reading companion...`;
 
 const AGENT_TEMPLATE = `---
-name: My teacher
+name: My agent
+description: (one line: what this agent is for)
 fixed-skills: [explain]
+skills: [explain, summary, mnemonic, quiz, discussion]
 ---
 
 ## Personality
@@ -46,25 +48,25 @@ fixed-skills: [explain]
 (e.g. long answers)
 `;
 
-/** Reads `name` and `fixed-skills` out of the frontmatter. Unknown skills are dropped. */
+/**
+ * Reads `name`, `fixed-skills` and `skills` out of the frontmatter. Malformed
+ * keys are dropped; `skills` is null when the line is absent (= every core skill).
+ */
 function parseFrontmatter(content) {
   const match = /^---\s*\n([\s\S]*?)\n---/.exec(content || '');
-  const result = { name: null, fixedSkills: [] };
+  const result = { name: null, fixedSkills: [], skills: null };
   if (!match) return result;
+  const keys = (value) =>
+    [...new Set(value.replace(/^\[|\]$/g, '').split(',').map((s) => s.trim().toLowerCase().replace(/-/g, '_')))]
+      .filter((s) => KEY_PATTERN.test(s));
   for (const line of match[1].split('\n')) {
     const [rawKey, ...rest] = line.split(':');
     const key = rawKey.trim();
     const value = rest.join(':').trim();
     if (key === 'name' && value) result.name = value;
-    if (key === 'fixed-skills') {
-      result.fixedSkills = value
-        .replace(/^\[|\]$/g, '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => SKILL_KEYS.includes(s));
-    }
+    if (key === 'fixed-skills') result.fixedSkills = keys(value).sort();
+    if (key === 'skills') result.skills = keys(value);
   }
-  result.fixedSkills = [...new Set(result.fixedSkills)].sort();
   return result;
 }
 
@@ -76,6 +78,7 @@ function bookiAgent() {
     system: true,
     content: BOOKI_CONTENT,
     fixedSkills: BOOKI_FIXED_SKILLS,
+    skills: null,
     updatedAt: new Date(0).toISOString()
   };
 }
@@ -89,6 +92,8 @@ function snapshotAgent(agent) {
     system: !!agent.system,
     content: agent.content,
     fixedSkills: [...agent.fixedSkills],
+    // The skills it can use, user skills included, frozen like the agent.
+    toolbox: toolboxOf(agent),
     snapshotAt: new Date().toISOString()
   };
 }

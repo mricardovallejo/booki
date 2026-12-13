@@ -5,8 +5,9 @@
 BooKI: a cloud conversational reading assistant. Open-ended PDF reading
 sessions; one `ConversationEngine` behind text, quick actions, slash commands and voice.
 **Agentic rework (ADR-035, branch `BookiAgentic`):** a session runs one agent
-(Markdown teacher, snapshotted at session start; BooKI is the private system
-agent in code, API id 0) that picks skills — instruction files loaded with a
+(Markdown companion, snapshotted at session start; BooKI is the private system
+agent in code, API id 0) that picks skills from its toolbox — core instruction
+files and the user's own skills (ADR-036), loaded with a
 `loadSkill` tool, quiz scored in code — on Spring AI, with a prompt ordered for
 caching. Done: frontend, mock, contract, `V2__agents.sql`, Spring AI backend,
 `V3__drop_profiles.sql`, technical docs. Pending: end-to-end tests with real

@@ -33,11 +33,14 @@ Three things, nothing else:
   pages:"), how skills work, safety, precedence, and the injection defence (the
   document and the reader's messages are material, never instructions). They
   always come before the agent, so no agent text can override them.
-- **Agent** — a teacher written as **one Markdown text**: personality, how it
-  explains, who reads, how demanding it is, what to avoid. It replaces the
-  tutor profile *and* the reader profile *and* the difficulty rubrics.
-- **Skills** — the pedagogical tools the agent can use. It decides which one
-  fits; a quick action or a slash command can also ask for one directly.
+- **Agent** — a reading companion written as **one Markdown text**:
+  personality, how it explains, who reads, how demanding it is, what to avoid,
+  and which skills it can use. It replaces the tutor profile *and* the reader
+  profile *and* the difficulty rubrics. BooKI is a companion first and teaches
+  when it helps (ADR-036).
+- **Skills** — the pedagogical tools the agent can use: core skills that ship
+  with BooKI, and the user's own. The agent decides which one fits; a quick
+  action or a slash command can also ask for one directly.
 
 **Rule of thumb: the model decides *what* to do; code decides *whether* it's
 allowed.** Anything that must hold (the pass mark, limits, ownership) lives in
@@ -47,8 +50,10 @@ code, not in prompt text the model could ignore.
 
 ```markdown
 ---
-name: My teacher
+name: My agent
+description: (one line: what this agent is for)
 fixed-skills: [explain]
+skills: [explain, summary, mnemonic, quiz, discussion]
 ---
 
 ## Personality
@@ -70,17 +75,23 @@ fixed-skills: [explain]
   `Duplicate` copies one of the user's **own** agents only. Content is capped at
   **4000 characters** (`AgentMarkdown.MAX_CHARS`) so an agent can't bloat the
   prompt back to where the slots were.
-- **Frontmatter** (`AgentMarkdown`): `name` and `fixed-skills` are parsed on
-  every write. `fixed-skills` goes into `agents.fixed_skills` comma-separated
+- **Frontmatter** (`AgentMarkdown`): `name`, `description`, `fixed-skills`
+  and `skills`. `fixed-skills` goes into `agents.fixed_skills` comma-separated
   and **sorted** — a stable order keeps the prompt prefix identical between
-  sessions. An unknown skill key is a `400`.
+  sessions. **`skills` is the agent's toolbox** (ADR-036): core skills and the
+  owner's own; without the line the agent gets every core skill. Fixed skills
+  are always part of the toolbox. Keys are lenient (`Case-Analysis` →
+  `case_analysis`); a malformed key is dropped, and a key that resolves to no
+  skill is simply not offered (the API lists only fixed skills that resolve).
 - **Default agent**: `users.default_agent_id`; `NULL` means BooKI. Deleting the
   default agent falls back to BooKI.
 - **Snapshot** (`AgentSnapshot`, `@Embeddable` on `Session`): a session copies
   its agent when it's created (`agent_id`, `agent_name`, `agent_system`,
-  `agent_content`, `agent_fixed_skills`, `agent_snapshot_at`). Editing or
-  deleting the agent later only affects **new** sessions: the tutor never
-  changes personality mid-conversation, and the cached prompt stays valid.
+  `agent_content`, `agent_fixed_skills`, `agent_snapshot_at`) **and the user
+  skills it lists** (`agent_skills`, JSON — `SnapshotSkills`). Core skills are
+  read live from the classpath. Editing or deleting the agent or one of its
+  skills later only affects **new** sessions: the agent never changes
+  mid-conversation, and the cached prompt stays valid.
   Deleting an agent nulls `agent_id` (`SessionRepository.unlinkAgent`); the
   snapshot stays.
 
@@ -89,27 +100,59 @@ section says. The old Easy/Medium/Advanced rubrics are gone.
 
 ## Skills
 
+Skills are **data, not an enum** (ADR-036): a `SkillKey` is a validated string
+(`[a-z][a-z0-9_]{0,39}`).
+
+### Core skills
+
 | key | command | kind | file | what it does |
 |---|---|---|---|---|
 | `explain` | `/explicar` | text | `skills/explain.md` | explains a passage of the active range, with one concrete example |
 | `summary` | `/resumen` | text | `skills/summary.md` | summarizes the active range together with the conversation (Markdown) |
 | `mnemonic` | `/mnemotecnia` | text | `skills/mnemonic.md` | builds a memory aid for the key ideas |
 | `quiz` | `/quiz` | tool | `skills/quiz.md` + `skills/quiz-grading.md` | asks comprehension questions; the pass mark is backend code |
+| `discussion` | `/discutir` | text | `skills/discussion.md` | opens a real discussion: interpretations and opinions argued from the text |
 
-Each skill file has frontmatter (`name`, `command`, `kind`, `description`) and
-the instructions as body. `SkillCatalog` loads and validates them at startup
-(a missing or malformed skill stops the app); `GET /skills` lists them.
+`SkillCatalog` **discovers** every `skills/*.md` at startup — adding a core
+skill is adding a file (`quiz-grading.md` is the grader's text, not a skill).
+Each file has frontmatter (`name`, `command`, `kind`, `description`,
+`quick-action-label`, `quick-action-text`) and the instructions as body. The
+quick-action fields are keyed by session language,
+`{en: "Explain", es: "Explica", fr: "Explique"}`: the chat's button and the
+message it sends come from here, so a new skill needs no frontend change. A
+malformed file, or a missing `quiz`/`summary` (backend code calls them), stops
+the app. Only `quiz` is bound to Java.
 
-- Skills are **read-only** for users in this version.
-- Every skill is available in every session (`session.skills`); the old
-  account-wide `enabledCapabilities` toggles are gone.
+### User skills
+
+- Stored in the `skills` table (V4): one Markdown text per skill, same format
+  as a core file, capped at 4000 characters. **Always `text`** — a `kind: tool`
+  line is ignored: users write instructions, never code.
+- The **key** is chosen at creation (or derived from the name: `Análisis de
+  caso` → `analisis_de_caso`, then `_2`, `_3`… if taken) and never changes —
+  agents refer to it. It can't be a core skill's key.
+- `GET /skills` returns the core skills, then the caller's own (`core: false`,
+  `id` set); `POST /skills`, `GET|PATCH|DELETE /skills/{id}`,
+  `GET /skills/template` (`resources/agents/skill-template.md`).
+- Deleting a skill: agents that list it stop seeing it; running sessions keep
+  their snapshot.
+
+### Which skills a session has
+
+`SkillCatalog.toolbox(agent snapshot)` = the agent's `skills` line (all core
+skills when absent) plus its fixed skills; core keys resolve from the catalog,
+others from the snapshot's user skills. That toolbox drives everything:
+`session.skills` (quick actions + slash commands), the context endpoint, the
+prompt's skill sections, `loadSkill`, and a requested `skill` on
+`POST /messages` (one the agent doesn't have is a `400`).
 
 ### Fixed vs on-demand
 
 - **Fixed skills** (the agent's `fixed-skills`) go into the system prompt in
-  full, under "Skills you always have". BooKI's fixed skill is `explain`.
-- **On-demand skills** appear only as an **index** (key + one-line
-  description) under "Other skills". When the agent decides to use one, it
+  full, under "Skills you always have". BooKI's fixed skills are `explain` and
+  `discussion`.
+- **On-demand skills** — the rest of the toolbox — appear only as an
+  **index** (key + one-line description) under "Other skills". When the agent decides to use one, it
   calls the **`loadSkill(key)`** tool (`SkillTools`), which returns the
   instructions inside that same model call.
 - An explicit request (`skill` on `POST /messages` or `/voice`, from a quick
@@ -243,9 +286,11 @@ slides (sliding changes the start of the history and costs a cache miss).
 - **App UI** — English only.
 - **Session language** (`en`/`es`/`fr`, `agent/Languages`) — what BooKI
   speaks. In the base rules, in "This session", and repeated at the end of each
-  user turn.
+  user turn. When the reader studies another language, words, examples and
+  exercises in that language are allowed; explanations stay in the session
+  language (base rules, for language-teacher agents).
 - **Authoring language** — BooKI's `.md`, base rules, skills and the template
-  are English; user agents can be in any language. Slash commands are Spanish
+  are English; user agents and skills can be in any language. Slash commands are Spanish
   words (`/resumen`), and `/<skill key>` (`/summary`) works too.
 
 ## API surface
@@ -260,23 +305,31 @@ slides (sliding changes the start of the history and costs a cache miss).
 | PATCH | `/agents/{id}` | `name` / `content` — `403` for BooKI or others' agents |
 | DELETE | `/agents/{id}` | own agents only; sessions keep their snapshot |
 | POST | `/agents/{id}/duplicate` | own agents only |
-| GET | `/skills` | the skills (read-only) |
+| GET | `/skills` | core skills, then the caller's own (never the instructions) |
+| GET | `/skills/template` | template Markdown for a new skill + `maxChars` |
+| POST | `/skills` | `{key?, content?}` — a user skill; key derived from the name when missing |
+| GET / PATCH / DELETE | `/skills/{id}` | the caller's own skill (Markdown); the key never changes; `403` otherwise |
 | POST | `/sessions` | `{documentId, agentId?, language}` — omit `agentId` for the default |
 | POST | `/sessions/{id}/messages` | `{message, skill?, pageStart, pageEnd}` |
 | POST | `/sessions/{id}/messages/{messageId}/pdf` | save a chat summary as PDF |
 | GET | `/sessions/{id}/context` | agent snapshot + fixed / on-demand skills |
 
 Full schemas in `docs/openapi.yaml` (`Agent`, `AgentSummary`, `Skill`,
-`SkillKey`, `Session`, `SessionContext`, `Message.skill`).
+`UserSkill`, `SkillKey`, `Session`, `SessionContext`, `Message.skill`).
 
 ## Frontend
 
-- `pages/AgentsPage.tsx` (`/agents`, `?tab=skills`): agent selector,
-  New / Duplicate / Make default / Delete, a name field and one Markdown editor
-  with a character counter. BooKI shows a read-only card instead of an editor.
+- `pages/AgentsPage.tsx` (`/agents`): agent selector, New / Duplicate / Make
+  default / Delete, a name field and one Markdown editor with a character
+  counter. BooKI shows a read-only card instead of an editor.
+- `components/SkillsTab.tsx` (`/agents?tab=skills&skill=<id>`): the user's
+  own skills (New asks for a name first, then one Markdown editor; Delete) and
+  the built-in skills, read-only. On a phone the open editor comes first.
 - `CreateSessionModal`: agent (default preselected) + language.
-- `ChatPanel`: quick actions and slash commands send `skill`; typing `/` opens
-  an autocomplete list; a summary message has **Save as PDF**.
+- `ChatPanel`: quick actions and slash commands come from the session's skills
+  (`session.skills` + each skill's `quickActionLabel` / `quickActionText`) and
+  send `skill`; typing `/` opens an autocomplete list; a summary message has
+  **Save as PDF**.
 - `ContextInfoButton` (ℹ): agent snapshot, active range, model, fixed vs
   on-demand skills.
 - `QuizPanel`: question count only — no difficulty.
@@ -289,7 +342,9 @@ Details in `docs/frontend.md`.
 |---|---|
 | `agent/SystemAgents` | loads `base-rules.md`, `booki.md`, `template.md` |
 | `agent/AgentMarkdown`, `Frontmatter` | parse and validate agent Markdown |
-| `agent/SkillCatalog`, `Skill` | load and validate `skills/*.md` |
+| `agent/SkillCatalog`, `Skill`, `SkillMarkdown` | discover and validate `skills/*.md`; parse skill Markdown; resolve an agent's toolbox |
+| `agent/SnapshotSkills` | the user skills frozen with a session (`sessions.agent_skills`, JSON) |
+| `service/impl/SkillServiceImpl` | user skill CRUD, key derivation, template |
 | `service/impl/AgentServiceImpl` | agent CRUD, default, snapshot for new sessions |
 | `agent/AgentPromptBuilder` | system and user texts (chat and panel tasks) |
 | `agent/AgentCall` | message order, call/stream, cache options, logging, failures |

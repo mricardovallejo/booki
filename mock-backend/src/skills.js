@@ -64,9 +64,66 @@ const SKILLS = [
 ];
 
 const SKILL_KEYS = SKILLS.map((s) => s.key);
+const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 
 function skillByKey(key) {
   return SKILLS.find((s) => s.key === key) || null;
 }
 
-module.exports = { SKILLS, SKILL_KEYS, skillByKey };
+// The users' own skills (ADR-036): in memory, always `text`, one Markdown text each.
+const userSkills = [];
+
+function frontmatter(content) {
+  const match = /^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/.exec(content || '');
+  const fields = {};
+  if (!match) return { fields, body: (content || '').trim() };
+  for (const line of match[1].split('\n')) {
+    const i = line.indexOf(':');
+    if (i > 0) fields[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return { fields, body: match[2].trim() };
+}
+
+function localized(value) {
+  const out = {};
+  const re = /([a-z]{2})\s*:\s*"((?:[^"\\]|\\.)*)"/g;
+  let m;
+  while ((m = re.exec(value || ''))) out[m[1]] = m[2];
+  return out;
+}
+
+/** A user skill row as the API shows it (never its instructions). */
+function userSkillView(row) {
+  const { fields } = frontmatter(row.content);
+  return {
+    key: row.key,
+    name: fields.name || row.key,
+    command: fields.command || `/${row.key}`,
+    kind: 'text',
+    description: fields.description || '',
+    core: false,
+    id: row.id,
+    quickActionLabel: localized(fields['quick-action-label']),
+    quickActionText: localized(fields['quick-action-text'])
+  };
+}
+
+/**
+ * The skills an agent can use, as API views: its `skills` line (every core
+ * skill when absent) plus its fixed skills; core keys resolve to SKILLS, the
+ * rest to the owner's own skills; unknown keys are dropped. Frozen into the
+ * session snapshot, like the real backend does.
+ */
+function toolboxOf(agent) {
+  const keys = [...new Set([...(agent.skills || SKILL_KEYS), ...agent.fixedSkills])];
+  return keys
+    .map((key) => {
+      const core = skillByKey(key);
+      if (core) return core;
+      const row = userSkills.find((r) => r.userId === agent.userId && r.key === key);
+      return row ? userSkillView(row) : null;
+    })
+    .filter(Boolean);
+}
+
+module.exports = { SKILLS, SKILL_KEYS, KEY_PATTERN, skillByKey, userSkills, frontmatter, userSkillView, toolboxOf };

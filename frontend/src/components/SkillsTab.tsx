@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createUserSkill, deleteUserSkill, getSkillTemplate, getUserSkill, updateUserSkill } from '../api/skills';
 import { getErrorMessage } from '../lib/errors';
 import Button from './ui/Button';
 import ConfirmDialog from './ConfirmDialog';
-import { TextArea } from './ui/FormField';
+import { Input, TextArea } from './ui/FormField';
 import type { Skill, UserSkill } from '../types';
 
 interface Props {
@@ -61,10 +61,16 @@ export default function SkillsTab({ skills, reload, selectedId, onSelect, onDirt
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [template, setTemplate] = useState<string | null>(null);
+  const [newName, setNewName] = useState<string | null>(null);
 
   useEffect(() => {
     getSkillTemplate()
-      .then((t) => setMaxChars(t.maxChars))
+      .then((t) => {
+        setMaxChars(t.maxChars);
+        setTemplate(t.content);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -88,6 +94,15 @@ export default function SkillsTab({ skills, reload, selectedId, onSelect, onDirt
     };
   }, [selectedId]);
 
+  // Once the editor has rendered for a newly opened skill, bring it into view —
+  // on a phone it would otherwise be off screen.
+  const openedId = skill?.id ?? null;
+  useEffect(() => {
+    if (openedId === null || !editorRef.current) return;
+    const top = editorRef.current.getBoundingClientRect().top + window.scrollY - 80;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }, [openedId]);
+
   const isDirty = !!skill && draft !== skill.content;
   useEffect(() => onDirtyChange(isDirty), [isDirty, onDirtyChange]);
 
@@ -105,10 +120,19 @@ export default function SkillsTab({ skills, reload, selectedId, onSelect, onDirt
 
   const confirmLeave = () => !isDirty || window.confirm('You have unsaved changes. Discard them?');
 
-  const onNew = () =>
-    confirmLeave() &&
+  // The name is asked first: the backend derives the skill's permanent key from it.
+  const onCreate = () =>
+    newName?.trim() &&
     run(async () => {
-      const created = await createUserSkill();
+      const name = newName.trim().replace(/\s+/g, ' ');
+      const label = JSON.stringify(name);
+      const command = '/' + name.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '');
+      const content = template
+        ?.replace(/^name:.*$/m, `name: ${name}`)
+        .replace(/^command:.*$/m, `command: ${command.length > 1 ? command : '/myskill'}`)
+        .replace(/^quick-action-label:.*$/m, `quick-action-label: {en: ${label}, es: ${label}, fr: ${label}}`);
+      const created = await createUserSkill(content ? { content } : {});
+      setNewName(null);
       await reload();
       onSelect(created.id);
     }, 'Could not create a skill.');
@@ -136,10 +160,39 @@ export default function SkillsTab({ skills, reload, selectedId, onSelect, onDirt
       <div>
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-bold text-white">Your skills</h2>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={onNew}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || newName !== null}
+            onClick={() => confirmLeave() && setNewName('')}
+          >
             New skill
           </Button>
         </div>
+        {newName !== null && (
+          <form
+            className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-booki-card p-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              onCreate();
+            }}
+          >
+            <Input
+              autoFocus
+              value={newName}
+              maxLength={120}
+              placeholder="Skill name, e.g. Vocabulary"
+              onChange={(e) => setNewName(e.target.value)}
+              className="min-w-[12rem] flex-1"
+            />
+            <Button size="sm" type="submit" disabled={busy || !newName.trim()}>
+              Create
+            </Button>
+            <Button size="sm" variant="ghost" type="button" onClick={() => setNewName(null)}>
+              Cancel
+            </Button>
+          </form>
+        )}
         {mine.length === 0 ? (
           <p className="mt-3 text-xs text-white/50">
             None yet. A skill is a set of instructions an agent can use — for example "Vocabulary" for a
@@ -166,7 +219,8 @@ export default function SkillsTab({ skills, reload, selectedId, onSelect, onDirt
         </ul>
       </div>
 
-      <div>
+      {/* With a skill open, the editor comes first on narrow screens; side by side on wide ones. */}
+      <div ref={editorRef} className={skill ? 'order-first scroll-mt-4 lg:order-none' : ''}>
         {error && <p className="mb-3 text-sm text-rose-400">{error}</p>}
         {!skill ? (
           <div className="rounded-xl bg-booki-card p-5 text-sm text-white/60">
@@ -185,6 +239,12 @@ export default function SkillsTab({ skills, reload, selectedId, onSelect, onDirt
           </div>
         ) : (
           <>
+            <button
+              onClick={() => confirmLeave() && onSelect(null)}
+              className="mb-3 text-xs font-semibold text-white/60 hover:text-white lg:hidden"
+            >
+              ← All skills
+            </button>
             <p className="text-xs text-white/50">
               Key <code className="text-white/80">{skill.key}</code> — use it in an agent's{' '}
               <code>skills: [...]</code> line. It can't be changed.
